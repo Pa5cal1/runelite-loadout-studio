@@ -64,7 +64,7 @@ public final class WikiClient
 	private boolean busy;
 	private volatile boolean closed;
 	/** Keep in step with {@code version} in build.gradle; a test checks this. */
-	static final String VERSION = "0.9.1-rc.18";
+	static final String VERSION = "0.10.0";
 	static final String USER_AGENT = "LoadoutStudio/" + VERSION
 			+ " (https://github.com/Pa5cal1/runelite-loadout-studio; RuneLite)";
 	interface Store

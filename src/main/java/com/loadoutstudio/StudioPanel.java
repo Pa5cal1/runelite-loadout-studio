@@ -574,7 +574,7 @@ public final class StudioPanel extends PluginPanel
 		JPanel heading = vertical();
 		JLabel title = text("LOADOUT");
 		title.setName("studioTitle");
-		title.setToolTipText("Loadout Studio 0.9.1-rc.12 - character-specific setup library");
+		title.setToolTipText("Loadout Studio " + WikiClient.VERSION + " - character-specific setup library");
 		JButton coffee = button("Buy a coffee", () -> attempt(host::openSupportPage));
 		coffee.setIcon(new SidebarIcon(SidebarIcon.Kind.COFFEE));
 		coffee.setName("supportCoffee");
