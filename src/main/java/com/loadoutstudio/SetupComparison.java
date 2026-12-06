@@ -19,6 +19,11 @@ final class SetupComparison
 			wanted = variation.applyAsInt(wanted);
 			present = variation.applyAsInt(present);
 		}
+		else
+		{
+			wanted = EquipmentVariants.wornBase(wanted);
+			present = EquipmentVariants.wornBase(present);
+		}
 		if (wanted != present)
 			return false;
 		if (ignoreQuantity || SetupCodec.unlimited(expected))

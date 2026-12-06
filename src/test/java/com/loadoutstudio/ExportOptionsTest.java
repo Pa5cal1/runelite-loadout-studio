@@ -129,9 +129,126 @@ public class ExportOptionsTest
 			copied = text;
 		}
 	}
+
+	@Test
+	public void mobileTagPreservesLayoutDuplicatesAndUsesBankIds()
+	{
+		JsonObject data = setup();
+		SetupCodec.setup(data).getAsJsonArray("eq").set(1, SetupCodec.item(13342, 1));
+		JsonArray layout = new JsonArray();
+		for (int id : new int[]{199, 201, 203, 205, -1, 3051, -1, 19662, 3049, 209})
+			layout.add(id);
+		data.add("layout", layout);
+		assertEquals("1,10,199,0,0,201,1,0,203,2,0,205,3,0,3051,5,0,19662,7,0,3049,0,1,209,1,1,13280,2,1,560,3,1",
+				codec.mobileBank(data, id -> id == 13342 ? 13280 : id));
+
+		layout.set(4, new JsonPrimitive(199));
+		layout.set(6, new JsonPrimitive(13280));
+		JsonObject before = data.deepCopy();
+		assertEquals("1,11,199,0,0,201,1,0,203,2,0,205,3,0,199,4,0,3051,5,0,13280,6,0,19662,7,0,3049,0,1,209,1,1,560,2,1",
+				codec.mobileBank(data, id -> id == 13342 ? 13280 : id));
+		assertEquals(before, data);
+		rejected(() -> codec.mobileBank(SetupCodec.blank("Empty"), id -> id));
+		rejected(() -> codec.mobileBank(data, id -> 0));
+	}
+
+	@Test
+	public void mobileTagCopiesExactlyThePreviewAfterAQuantityError() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() ->
+		{
+			Host host = new Host();
+			StudioPanel panel = new StudioPanel(host, RuneLiteAPI.GSON);
+			try
+			{
+				JsonObject data = setup();
+				SetupCodec.setup(data).getAsJsonArray("inv").get(3).getAsJsonObject().add("q", JsonNull.INSTANCE);
+				panel.newDraft(data);
+				click(panel, "setupExport");
+				JButton copy = (JButton) OwnedGearPanelTest.find(panel, "Copy code");
+				assertFalse(copy.isEnabled());
+				format(panel).setSelectedItem("Bank Tag (OSRS Mobile)");
+				assertEquals("1,1,560,7,0", output(panel));
+				assertTrue(copy.isEnabled());
+				assertFalse(OwnedGearPanelTest.find(panel, "exportFeedback").isVisible());
+				assertFalse(check(panel, "exportPrettyPrint").isEnabled());
+				click(panel, "Copy code");
+				assertEquals(output(panel), host.copied);
+			}
+			finally
+			{
+				panel.dispose();
+			}
+		});
+	}
 	private static JCheckBox check(StudioPanel p, String name)
 	{
 		return (JCheckBox) OwnedGearPanelTest.find(p, name);
+	}
+
+	@Test
+	public void nativeExportKeepsAmmoQuantitiesAndComparisonRules() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() ->
+		{
+			StudioPanel panel = new StudioPanel(new Host()
+			{
+				@Override
+				public LoadoutStudioConfig settings()
+				{
+					return new LoadoutStudioConfig()
+					{
+						@Override
+						public boolean ignoreAmmoQuantities()
+						{
+							return true;
+						}
+					};
+				}
+			}, RuneLiteAPI.GSON);
+			JsonObject data = setup();
+			JsonObject arrows = SetupCodec.item(11212, 100);
+			arrows.addProperty("sc", "Standard");
+			SetupCodec.setup(data).getAsJsonArray("eq").set(13, arrows);
+			SetupCodec.rebuildLayout(data);
+			panel.newDraft(data);
+			click(panel, "setupExport");
+			format(panel).setSelectedItem("Loadout Studio JSON");
+			JsonObject exported = codec.parse(output(panel)).getAsJsonObject();
+			assertEquals(arrows, SetupCodec.setup(exported).getAsJsonArray("eq").get(13));
+			panel.dispose();
+		});
+	}
+
+	@Test
+	public void changingCharacterClearsTheMobileExport() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() ->
+		{
+			Host host = new Host();
+			StudioPanel panel = new StudioPanel(host, RuneLiteAPI.GSON);
+			try
+			{
+				panel.newDraft(setup());
+				click(panel, "setupExport");
+				format(panel).setSelectedItem("Bank Tag (OSRS Mobile)");
+				JLabel title = (JLabel) OwnedGearPanelTest.find(panel, "exportTitle");
+				JButton copy = (JButton) OwnedGearPanelTest.find(panel, "Copy code");
+				assertFalse(title.getText().isEmpty());
+				assertTrue(copy.isEnabled());
+
+				host.scope = "character-two";
+				panel.reloadScope();
+				assertEquals("", title.getText());
+				assertNull(title.getToolTipText());
+				assertEquals("", output(panel));
+				assertFalse(copy.isEnabled());
+			}
+			finally
+			{
+				panel.dispose();
+			}
+		});
 	}
 
 	private static JComboBox<?> format(StudioPanel p)
@@ -150,6 +267,37 @@ public class ExportOptionsTest
 	}
 
 	@Test
+	public void missingQuantityNamesItsSlotAndDoesNotBlockBankTags() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() ->
+		{
+			Host host = new Host();
+			StudioPanel panel = new StudioPanel(host, RuneLiteAPI.GSON);
+			JsonObject draft = setup();
+			SetupCodec.setup(draft).getAsJsonArray("inv").get(3).getAsJsonObject().add("q", JsonNull.INSTANCE);
+			panel.newDraft(draft);
+			click(panel, "setupExport");
+			JTextArea feedback = (JTextArea) OwnedGearPanelTest.find(panel, "exportFeedback");
+			JTextArea status = (JTextArea) OwnedGearPanelTest.find(panel, "studioStatus");
+			JButton copy = (JButton) OwnedGearPanelTest.find(panel, "Copy code");
+			for (int jsonFormat : new int[]{0, 3})
+			{
+				format(panel).setSelectedIndex(jsonFormat);
+				assertTrue(feedback.getText(), feedback.getText().contains("Inventory slot 4 (Death rune)"));
+				assertFalse(copy.isEnabled());
+				assertTrue(OwnedGearPanelTest.find(panel, "Review in Builder").isVisible());
+				format(panel).setSelectedIndex(jsonFormat == 0 ? 1 : 2);
+				assertFalse(feedback.isVisible());
+				assertFalse(OwnedGearPanelTest.find(panel, "Review in Builder").isVisible());
+				assertEquals("", status.getText());
+				assertTrue(output(panel).startsWith(jsonFormat == 0 ? "banktags," : "banktaglayoutsplugin:"));
+				assertTrue(copy.isEnabled());
+			}
+			panel.dispose();
+		});
+	}
+
+	@Test
 	public void inventoryAndNativeCopyUseExactlyTheVisibleSelectedFormatting() throws Exception
 	{
 		SwingUtilities.invokeAndWait(() ->
@@ -157,7 +305,7 @@ public class ExportOptionsTest
 			Host h = new Host();
 			StudioPanel p = new StudioPanel(h, RuneLiteAPI.GSON);
 			p.open(new SetupLibrary.Entry(setup()));
-			click(p, "nav:Export");
+			click(p, "setupExport");
 			JCheckBox compress = check(p, "exportCompress"), pretty = check(p, "exportPrettyPrint");
 			assertFalse(compress.isEnabled());
 			assertTrue(pretty.isEnabled());
@@ -190,7 +338,7 @@ public class ExportOptionsTest
 			StudioPanel p = new StudioPanel(h, RuneLiteAPI.GSON);
 			JsonObject data = setup();
 			p.open(new SetupLibrary.Entry(data));
-			click(p, "nav:Export");
+			click(p, "setupExport");
 			format(p).setSelectedIndex(3);
 			check(p, "exportCompress").doClick();
 			for (int i : new int[]{1, 2})
@@ -220,8 +368,7 @@ public class ExportOptionsTest
 				StudioPanel p = new StudioPanel(h, RuneLiteAPI.GSON);
 				p.open(new SetupLibrary.Entry(setup()));
 				p.setSize(width, 900);
-				click(p, "nav:Export");
-				click(p, "Show code");
+				click(p, "setupExport");
 				OwnedGearPanelTest.layout(p);
 				OwnedGearPanelTest.layout(p);
 				assertEquals(codec.inventory(setup()), output(p));

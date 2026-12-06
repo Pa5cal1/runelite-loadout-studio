@@ -60,7 +60,7 @@ public class StudioIdentityStyleTest
 				panel.setSize(width, 900);
 				OwnedGearPanelTest.layout(panel);
 				OwnedGearPanelTest.layout(panel);
-				for (String name : new String[]{"nav:Library", "nav:Builder", "nav:Wiki", "nav:Export",
+				for (String name : new String[]{"nav:Library", "nav:Builder", "nav:Wiki",
 						"supportCoffee"})
 				{
 					JButton b = (JButton) OwnedGearPanelTest.find(panel, name);

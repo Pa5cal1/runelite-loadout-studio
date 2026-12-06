@@ -10,6 +10,8 @@ import java.util.*;
 import java.util.function.Consumer;
 import javax.imageio.ImageIO;
 import javax.swing.*;
+import net.runelite.api.EquipmentInventorySlot;
+import net.runelite.api.gameval.ItemID;
 import net.runelite.http.api.RuneLiteAPI;
 import org.junit.Test;
 public class OwnedGearPanelTest
@@ -98,6 +100,69 @@ public class OwnedGearPanelTest
 	}
 
 	@Test
+	public void differingSlotsShowObservedBankStockInTheirOwnTooltips() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() ->
+		{
+			Host host = new Host();
+			StudioPanel panel = new StudioPanel(host, RuneLiteAPI.GSON);
+			try
+			{
+				JsonObject expected = SetupCodec.blank("Checklist");
+				JsonArray inventory = SetupCodec.setup(expected).getAsJsonArray("inv");
+				inventory.set(0, SetupCodec.item(5952, 1));
+				JsonObject required = SetupCodec.item(385, 1);
+				required.addProperty("label", "Required food");
+				required.addProperty(SlotPreferences.REQUIRED, true);
+				inventory.set(1, required);
+				inventory.set(2, SetupCodec.item(379, 1));
+				int cape = EquipmentInventorySlot.CAPE.getSlotIdx();
+				SetupCodec.setup(expected).getAsJsonArray("eq").set(cape, SetupCodec.item(ItemID.SKILLCAPE_MAX_WORN, 1));
+				JsonObject fuzzyCape = SetupCodec.item(ItemID.SKILLCAPE_MAX_SARADOMIN2_TROUVER, 1);
+				fuzzyCape.addProperty("f", true);
+				inventory.set(3, fuzzyCape);
+				SetupCodec.rebuildLayout(expected);
+				panel.newDraft(expected);
+				JsonObject current = SetupCodec.blank("Carried");
+				SetupCodec.setup(current).getAsJsonArray("inv").set(2, SetupCodec.item(379, 1));
+				SetupCodec.setup(current).getAsJsonArray("inv").set(9, SetupCodec.item(385, 1));
+				panel.acceptLiveGear(current);
+				assertTrue(findSlot(panel, "inv", 0).getToolTipText().contains("Open your Bank"));
+				panel.acceptObservedBank(Map.of(385, 24, ItemID.SKILLCAPE_MAX, 2,
+						ItemID.MA2_GUTHIX_CAPE, 1, ItemID.SKILLCAPE_MAX_SARADOMIN2_TROUVER, 2));
+				assertTrue(findSlot(panel, "inv", 0).getToolTipText().contains("Not seen in Bank"));
+				assertTrue(findSlot(panel, "inv", 1).getToolTipText().contains("Bank (last seen): 24"));
+				assertTrue(findSlot(panel, "inv", 1).getToolTipText().contains("\nInventory: 1"));
+				assertFalse(findSlot(panel, "inv", 2).getToolTipText().contains("Bank (last seen)"));
+				assertTrue(findSlot(panel, "eq", cape).getToolTipText().contains("Bank (last seen): 2"));
+				assertTrue(findSlot(panel, "inv", 3).getToolTipText().contains("Bank (last seen): 3"));
+				assertNull(find(panel, "disclosure:Bank checklist"));
+			}
+			finally
+			{
+				panel.dispose();
+			}
+		});
+	}
+
+	static JButton findSlot(Container root, String container, int index)
+	{
+		for (Component child : root.getComponents())
+		{
+			if (child instanceof JButton && container.equals(((JButton) child).getClientProperty("slotContainer"))
+					&& Integer.valueOf(index).equals(((JButton) child).getClientProperty("slotIndex")))
+				return (JButton) child;
+			if (child instanceof Container)
+			{
+				JButton found = findSlot((Container) child, container, index);
+				if (found != null)
+					return found;
+			}
+		}
+		return null;
+	}
+
+	@Test
 	public void ownedAlternativeRequiresSelectionKeepsOriginalUntilApplyAndSupportsUndo() throws Exception
 	{
 		SwingUtilities.invokeAndWait(() ->
@@ -161,12 +226,12 @@ public class OwnedGearPanelTest
 			panel.open(entry);
 			JTextArea notes = (JTextArea) find(panel, "loadoutNotes");
 			host.live.accept(SetupCodec.blank("Actual"));
-			assertEquals("1 gear difference(s)", ((JLabel) find(panel, "gearReadiness")).getText());
+			assertEquals("Worn gear: 1 difference", ((JLabel) find(panel, "gearReadiness")).getText());
 			host.live.accept(entry.portable);
-			assertEquals("Gear matches setup", ((JLabel) find(panel, "gearReadiness")).getText());
+			assertEquals("Worn gear: matches setup", ((JLabel) find(panel, "gearReadiness")).getText());
 			assertSame(notes, find(panel, "loadoutNotes"));
 			host.live.accept(null);
-			assertEquals("Live check: log in", ((JLabel) find(panel, "gearReadiness")).getText());
+			assertEquals("Worn gear: log in to check", ((JLabel) find(panel, "gearReadiness")).getText());
 			panel.dispose();
 			assertNull(host.live);
 		});
@@ -330,11 +395,48 @@ public class OwnedGearPanelTest
 	}
 
 	@Test
-	public void recentAndManualOrderingPersistInOwnLibrary() throws Exception
+	public void movingAnAlphabeticalRowKeepsItsVisibleNeighbours() throws Exception
 	{
 		SwingUtilities.invokeAndWait(() ->
 		{
 			Host host = new Host();
+			SetupLibrary library = new SetupLibrary();
+			SetupLibrary.Entry b = new SetupLibrary.Entry(SetupCodec.blank("B"));
+			SetupLibrary.Entry c = new SetupLibrary.Entry(SetupCodec.blank("C"));
+			SetupLibrary.Entry a = new SetupLibrary.Entry(SetupCodec.blank("A"));
+			library.setups.addAll(Arrays.asList(b, c, a));
+			host.saved = library.serialize(RuneLiteAPI.GSON);
+			StudioPanel panel = new StudioPanel(host, RuneLiteAPI.GSON);
+			panel.moveSetup(b.id, -1);
+			SetupLibrary result = SetupLibrary.read(host.saved, RuneLiteAPI.GSON);
+			assertEquals(b.id, result.setups.get(0).id);
+			assertEquals(a.id, result.setups.get(1).id);
+			assertEquals(c.id, result.setups.get(2).id);
+			assertEquals(LoadoutStudioConfig.LibraryOrder.MANUAL, host.order);
+			panel.dispose();
+		});
+	}
+
+	@Test
+	public void recentAndManualOrderingPersistInOwnLibrary() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() ->
+		{
+			Host host = new Host()
+			{
+				@Override
+				public LoadoutStudioConfig settings()
+				{
+					return new LoadoutStudioConfig()
+					{
+						@Override
+						public LibraryOrder libraryOrder()
+						{
+							return LibraryOrder.RECENT;
+						}
+					};
+				}
+			};
 			SetupLibrary library = new SetupLibrary();
 			SetupLibrary.Entry one = new SetupLibrary.Entry(SetupCodec.blank("Zulrah")),
 					two = new SetupLibrary.Entry(SetupCodec.blank("Vorkath"));

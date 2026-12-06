@@ -2,6 +2,7 @@
 package com.loadoutstudio;
 
 import java.awt.*;
+import java.awt.event.MouseEvent;
 import java.awt.geom.Path2D;
 import javax.swing.*;
 
@@ -41,8 +42,18 @@ final class LibrarySetupRow extends JPanel
 		button.getAccessibleContext().setAccessibleName(label + ": " + title);
 		button.setMargin(new Insets(0, 0, 0, 0));
 		button.setPreferredSize(new Dimension(28, 30));
-		button.addActionListener(e -> run.run());
+		button.addActionListener(e ->
+		{
+			if (!repeatedClick())
+				run.run();
+		});
 		return button;
+	}
+
+	private static boolean repeatedClick()
+	{
+		AWTEvent current = EventQueue.getCurrentEvent();
+		return current instanceof MouseEvent && ((MouseEvent) current).getClickCount() > 1;
 	}
 
 	private static final class NameButton extends JButton

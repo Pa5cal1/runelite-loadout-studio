@@ -95,7 +95,7 @@ final class StudioPotionStorage
 			return;
 		Widget bank = client.getWidget(InterfaceID.Bankmain.ITEMS),
 				storage = client.getWidget(InterfaceID.Bankmain.POTIONSTORE_ITEMS);
-		if (bank == null || bank.isHidden() || storage == null)
+		if (storage == null || (bank == null || bank.isHidden()) && storage.isHidden())
 			return;
 		List<Potion> next = new ArrayList<>();
 		int index = 0;
@@ -162,6 +162,14 @@ final class StudioPotionStorage
 			for (Potion p : byItem.values())
 				if (p.count() > 0)
 					result.put(p.itemId(), p.count());
+		return result;
+	}
+
+	Map<Integer, Integer> storedDoses()
+	{
+		Map<Integer, Integer> result = new LinkedHashMap<>();
+		if (!dirty)
+			byItem.forEach((id, potion) -> result.put(id, potion.doses));
 		return result;
 	}
 

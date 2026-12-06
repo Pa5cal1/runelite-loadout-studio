@@ -1,0 +1,15 @@
+dps-npcs.tsv - NPC combat statistics for the Loadout Studio DPS calculator
+
+Source: Old School RuneScape Wiki contributors (https://oldschool.runescape.wiki), infobox_monster data
+retrieved through the public Bucket API.
+
+Changes made: only the fields used for DPS are kept (NPC IDs, combat level, size, hitpoints, defence and
+magic level, defence bonuses, attributes), reformatted as tab-separated rows; versions without a defence
+level are left out; Vardorvis uses the defence level at full hitpoints from its Wiki infobox; one version
+per NPC ID is marked as its default. The retrieval date is on the first line of dps-npcs.tsv.
+Regenerate with: python3 scripts/generate-dps-npcs.py
+
+The OSRS Wiki content is available under the Creative Commons Attribution-NonCommercial-ShareAlike 3.0
+licence (https://creativecommons.org/licenses/by-nc-sa/3.0/). This data file is distributed under that
+licence, separately from the BSD-2-Clause licence of the plugin source code. Old School RuneScape and the
+underlying game statistics are owned by Jagex Ltd.

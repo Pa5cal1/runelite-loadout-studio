@@ -4,17 +4,11 @@
 !/.gitattributes
 !/.github/workflows/build.yml
 !/.gitignore
-!/AGENTS.md
-!/CLAUDE.md
 !/LICENSE
 !/README.md
 !/build.gradle
 !/docs/ASSETS.md
 !/docs/VALIDATION.md
-!/docs/local-acceptance.md
-!/docs/plugin-hub/README.md
-!/docs/plugin-hub/loadout-studio.example
-!/docs/sidebar-system-design.md
 !/docs/wiki-network-policy.md
 !/gradle/wrapper/gradle-wrapper.jar
 !/gradle/wrapper/gradle-wrapper.properties
@@ -25,8 +19,14 @@
 !/settings.gradle
 !/src/main/resources/com/loadoutstudio/combat-tutor.png
 !/src/main/resources/com/loadoutstudio/combat-achievements.png
+!/src/main/resources/com/loadoutstudio/github.png
+!/src/main/resources/com/loadoutstudio/quest-helper-LICENSE.txt
+!/src/main/resources/com/loadoutstudio/dps-targets/*.png
 !/src/main/resources/com/loadoutstudio/inventory-setups-LICENSE.txt
 !/src/main/resources/com/loadoutstudio/runelite-potion-storage-LICENSE.txt
+!/src/main/resources/com/loadoutstudio/dps-npcs.tsv
+!/src/main/resources/com/loadoutstudio/dps-npcs-SOURCE.txt
+!/scripts/generate-dps-npcs.py
 !/src/test/resources/logback-test.xml
 !/src/test/resources/items/id-compatibility.json
 !/docs/item-id-compatibility.md
@@ -61,6 +61,26 @@ build/
 # Intentional release documentation and listing asset
 !/icon.png
 !/docs/release-readiness.md
-!/docs/plugin-hub/submission-description.md
 
 !/docs/screenshots/gear-differences-tooltip.png
+
+# Public update documentation
+!/CHANGELOG.md
+!/docs/screenshots/dps.png
+!/docs/screenshots/dps-comparison.png
+!/docs/screenshots/import-selection.png
+!/docs/screenshots/dps-boosts.gif
+
+# Author instructions and local submission drafts stay private
+/AGENTS.md
+/CLAUDE.md
+/docs/local-acceptance.md
+/docs/sidebar-system-design.md
+/docs/plugin-hub/README.md
+/docs/plugin-hub/submission-description.md
+/docs/plugin-hub/loadout-studio.example
+
+# Public contribution guide and bundled item-preference data
+!/CONTRIBUTING.md
+!/src/main/resources/com/loadoutstudio/automatic-item-exclusions.txt
+!/src/main/resources/com/loadoutstudio/nonstandard-default-items.txt

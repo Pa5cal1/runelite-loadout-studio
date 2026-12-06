@@ -62,7 +62,9 @@ public class GroupedAlternativesTest
 			assertNotNull(choice);
 			assertNull(OwnedGearPanelTest.find(panel, "ownedChoice:inv:1"));
 			assertNotNull(OwnedGearPanelTest.find(panel, "Inventory ×20: Manta ray"));
-			OwnedGearPanelTest.click(panel, "Use selected alternatives");
+			JButton apply = (JButton) OwnedGearPanelTest.find(panel, "Use selected alternatives");
+			assertFalse(apply.isEnabled());
+			apply.doClick();
 			assertFood(panel, host, ItemID.MANTARAY);
 			panel.refreshAlternatives();
 			((JComboBox<?>) OwnedGearPanelTest.find(panel, "ownedChoice:inv:0")).setSelectedIndex(1);

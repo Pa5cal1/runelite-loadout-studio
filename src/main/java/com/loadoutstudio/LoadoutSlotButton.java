@@ -14,9 +14,52 @@ final class LoadoutSlotButton extends JButton
 	@Override
 	public javax.swing.JToolTip createToolTip()
 	{
-		javax.swing.JToolTip tip = super.createToolTip();
+		javax.swing.JToolTip tip = new SlotTooltip();
+		tip.setComponent(this);
 		tip.putClientProperty("html.disable", true);
 		return StudioTheme.tooltip(tip);
+	}
+
+	private static final class SlotTooltip extends javax.swing.JToolTip
+	{
+		@Override
+		public Dimension getPreferredSize()
+		{
+			String text = getTipText();
+			if (text == null || !text.contains("\n"))
+				return super.getPreferredSize();
+			FontMetrics metrics = getFontMetrics(getFont());
+			Insets insets = getInsets();
+			int width = 0;
+			String[] lines = text.split("\n");
+			for (String line : lines)
+				width = Math.max(width, metrics.stringWidth(line));
+			return new Dimension(width + insets.left + insets.right,
+					lines.length * metrics.getHeight() + insets.top + insets.bottom);
+		}
+
+		@Override
+		protected void paintComponent(Graphics graphics)
+		{
+			String text = getTipText();
+			if (text == null || !text.contains("\n"))
+			{
+				super.paintComponent(graphics);
+				return;
+			}
+			graphics.setColor(getBackground());
+			graphics.fillRect(0, 0, getWidth(), getHeight());
+			graphics.setColor(getForeground());
+			graphics.setFont(getFont());
+			FontMetrics metrics = graphics.getFontMetrics();
+			Insets insets = getInsets();
+			int y = insets.top + metrics.getAscent();
+			for (String line : text.split("\n"))
+			{
+				graphics.drawString(line, insets.left, y);
+				y += metrics.getHeight();
+			}
+		}
 	}
 	private String amount = "";
 	private boolean fuzzy;

@@ -82,6 +82,33 @@ public class BankMenuWorkflowTest
 			assertNull(p.bankMenuToken());
 		});
 	}
+	@Test
+	public void builderOffersReturnOnlyWhileTheSavedBankFilterIsPaused() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() ->
+		{
+			Host host = new Host();
+			StudioPanel panel = new StudioPanel(host, RuneLiteAPI.GSON);
+			panel.open(new SetupLibrary.Entry(setup()));
+			JTextArea status = (JTextArea) OwnedGearPanelTest.find(panel, "bankFilterStatus");
+			JButton resume = (JButton) OwnedGearPanelTest.find(panel, "returnToLoadout");
+			panel.bankMessage(StudioBankFilter.OTHER_FILTER + ". Choose Return to loadout to switch.");
+			assertEquals(StudioBankFilter.OTHER_FILTER, status.getText());
+			assertTrue(resume.isVisible());
+			resume.doClick();
+			assertTrue(host.explicit);
+			panel.bankMessage("Bank filtered: Bank menu test.");
+			assertEquals("Bank filter active", status.getText());
+			assertFalse(resume.isVisible());
+			panel.showBankFromMenu();
+			assertEquals(StudioBankFilter.SHOWING_ALL, status.getText());
+			assertTrue(resume.isVisible());
+			panel.bankMessage(StudioBankFilter.BANK_CLOSED);
+			assertFalse(resume.isVisible());
+			panel.dispose();
+		});
+	}
+
 	static class Bank implements StudioBankFilter.Gateway
 	{
 		String active = "inventory-setups-example";

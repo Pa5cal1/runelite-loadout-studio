@@ -109,6 +109,8 @@ public class AutosaveAndBankCopiesTest
 			panel.newDraft(OwnedGearTest.setup());
 			panel.refreshAlternatives();
 			JButton heading = (JButton) OwnedGearPanelTest.find(panel, "disclosure:My gear alternatives");
+			assertEquals("+ My gear alternatives", heading.getText());
+			heading.doClick();
 			assertEquals("- My gear alternatives", heading.getText());
 			host.owned = new OwnedGear(Collections.emptyMap(), Collections.emptyMap(), 1, true);
 			panel.refreshAlternatives();

@@ -212,7 +212,7 @@ public class SlotTransferTest
 			assertEquals(before, host.selectedBankSetup);
 			panel.getActionMap().get("saveSetup").actionPerformed(null);
 			assertNotNull(host.saved);
-			((JButton) find(panel, "nav:Export")).doClick();
+			((JButton) find(panel, "setupExport")).doClick();
 			panel.getActionMap().get("findItems").actionPerformed(null);
 			assertNotNull(find(panel, "- Find items"));
 			for (Component component : panel.getComponents())

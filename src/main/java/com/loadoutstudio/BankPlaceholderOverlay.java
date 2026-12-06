@@ -32,7 +32,7 @@ final class BankPlaceholderOverlay extends Overlay
 	@Override
 	public Dimension render(Graphics2D graphics)
 	{
-		if (!view.active() || client.getGameState() != GameState.LOGGED_IN)
+		if (!view.showing() || client.getGameState() != GameState.LOGGED_IN)
 			return null;
 		Widget container = client.getWidget(InterfaceID.Bankmain.ITEMS);
 		if (container == null || container.isHidden())

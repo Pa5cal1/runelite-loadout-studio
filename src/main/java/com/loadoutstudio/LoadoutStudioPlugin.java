@@ -3,42 +3,101 @@ package com.loadoutstudio;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.inject.Provides;
 import java.awt.image.BufferedImage;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.IntPredicate;
+import java.util.stream.Collectors;
 import javax.inject.Inject;
+import javax.inject.Provider;
 import javax.swing.ImageIcon;
 import javax.swing.SwingUtilities;
+import net.runelite.api.Client;
+import net.runelite.api.EnumComposition;
+import net.runelite.api.EnumID;
+import net.runelite.api.EquipmentInventorySlot;
 import net.runelite.api.GameState;
 import net.runelite.api.Item;
 import net.runelite.api.ItemComposition;
 import net.runelite.api.ItemContainer;
+import net.runelite.api.MenuAction;
+import net.runelite.api.MenuEntry;
+import net.runelite.api.NPC;
+import net.runelite.api.NPCComposition;
 import net.runelite.api.ScriptID;
+import net.runelite.api.Skill;
+import net.runelite.api.events.ActorDeath;
 import net.runelite.api.events.ClientTick;
 import net.runelite.api.events.GameStateChanged;
+import net.runelite.api.events.GameTick;
+import net.runelite.api.events.HitsplatApplied;
 import net.runelite.api.events.ItemContainerChanged;
+import net.runelite.api.events.MenuOpened;
+import net.runelite.api.events.MenuOptionClicked;
+import net.runelite.api.events.NpcDespawned;
+import net.runelite.api.events.ScriptCallbackEvent;
 import net.runelite.api.events.ScriptPreFired;
 import net.runelite.api.events.VarbitChanged;
+import net.runelite.api.events.WidgetClosed;
+import net.runelite.api.events.WidgetLoaded;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.InventoryID;
+import net.runelite.api.gameval.ItemID;
+import net.runelite.api.gameval.VarClientID;
 import net.runelite.api.gameval.VarPlayerID;
 import net.runelite.api.gameval.VarbitID;
+import net.runelite.api.vars.InputType;
+import net.runelite.api.widgets.Widget;
+import net.runelite.api.widgets.WidgetUtil;
+import net.runelite.client.RuneLiteProperties;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.events.ConfigChanged;
+import net.runelite.client.events.PluginChanged;
 import net.runelite.client.events.ProfileChanged;
 import net.runelite.client.events.RuneScapeProfileChanged;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.game.ItemStats;
+import net.runelite.client.game.chatbox.ChatboxInput;
+import net.runelite.client.game.chatbox.ChatboxItemSearch;
+import net.runelite.client.game.chatbox.ChatboxPanelManager;
+import net.runelite.client.game.chatbox.ChatboxTextInput;
+import net.runelite.client.input.KeyManager;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
+import net.runelite.client.plugins.PluginManager;
+import net.runelite.client.plugins.bank.BankSearch;
 import net.runelite.client.plugins.banktags.BankTagsPlugin;
 import net.runelite.client.ui.ClientToolbar;
 import net.runelite.client.ui.NavigationButton;
+import net.runelite.client.ui.overlay.OverlayManager;
+import net.runelite.client.ui.overlay.tooltip.Tooltip;
+import net.runelite.client.ui.overlay.tooltip.TooltipManager;
+import net.runelite.client.util.HotkeyListener;
+import net.runelite.client.util.LinkBrowser;
+import net.runelite.client.util.Text;
 import okhttp3.OkHttpClient;
 
 @PluginDescriptor(
@@ -50,7 +109,7 @@ import okhttp3.OkHttpClient;
 public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 {
 	@Inject
-	private net.runelite.api.Client client;
+	private Client client;
 	@Inject
 	private ClientThread clientThread;
 	@Inject
@@ -58,16 +117,16 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 	@Inject
 	private ItemManager itemManager;
 	@Inject
-	private net.runelite.client.input.KeyManager keyManager;
+	private KeyManager keyManager;
 	@Inject
 	private LoadoutStudioConfig config;
-	private net.runelite.client.util.HotkeyListener filterHotkey;
-	private volatile List<StudioPanel.QuickLink> quickLinks = java.util.Collections.emptyList();
+	private HotkeyListener filterHotkey;
+	private volatile List<StudioPanel.BankSection> bankSections = Collections.emptyList();
 	@Inject
-	private javax.inject.Provider<net.runelite.client.game.chatbox.ChatboxItemSearch> chatboxSearch;
+	private Provider<ChatboxItemSearch> chatboxSearch;
 	@Inject
-	private net.runelite.client.game.chatbox.ChatboxPanelManager chatbox;
-	private net.runelite.client.game.chatbox.ChatboxInput ownedChatbox;
+	private ChatboxPanelManager chatbox;
+	private ChatboxInput ownedChatbox;
 	@Inject
 	private ConfigManager configManager;
 	@Inject
@@ -75,39 +134,62 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 	@Inject
 	private OkHttpClient http;
 	@Inject
-	private net.runelite.client.plugins.PluginManager pluginManager;
+	private PluginManager pluginManager;
 	@Inject
-	private net.runelite.client.plugins.bank.BankSearch bankSearch;
+	private BankSearch bankSearch;
 	private BankBuildRefresh bankBuildRefresh;
 	private IndependentBankView independentBank;
 	private StudioPotionStorage potionStorage;
 	@Inject
-	private net.runelite.client.ui.overlay.OverlayManager overlayManager;
+	private OverlayManager overlayManager;
+	@Inject
+	private TooltipManager tooltipManager;
 	private BankPlaceholderOverlay placeholderOverlay;
-	private java.util.function.IntPredicate activeBankMatches = id -> false;
-	private volatile Runnable bankObserver;
+	private volatile DpsOverlay dpsOverlay;
+	private NPC measuredNpc;
+	private DpsNpc measuredTarget;
+	private DpsKillMeasurement killMeasurement;
+	private IntPredicate activeBankMatches = id -> false;
+	private volatile BiConsumer<Map<Integer, Integer>, Map<Integer, Integer>> bankObserver;
 
-	private StudioBankFilter bankFilter;
-	private final String ownedBankTag = "loadoutstudio_" + java.util.UUID.randomUUID().toString().replace("-", "");
+	private volatile StudioBankFilter bankFilter;
+	private final String ownedBankTag = "loadoutstudio_" + UUID.randomUUID().toString().replace("-", "");
 	private volatile Consumer<JsonArray> layoutObserver;
 	private volatile Consumer<JsonObject> gearObserver;
 	private volatile boolean gearDirty;
 	private volatile JsonObject lastGear;
 	private volatile long gearEpoch;
-	private final java.util.Set<Integer> gearVarps = new java.util.HashSet<>();
-	private final java.util.Map<Integer, Integer> observedBank = new java.util.LinkedHashMap<>();
+	private final Set<Integer> gearVarps = new HashSet<>();
+	private final Map<Integer, Integer> observedBank = new LinkedHashMap<>();
 	private long bankObservedAt;
-	private final java.util.concurrent.atomic.AtomicLong importRevision = new java.util.concurrent.atomic.AtomicLong();
-	private final java.util.concurrent.atomic.AtomicLong bankRevision = new java.util.concurrent.atomic.AtomicLong();
+	private final AtomicLong importRevision = new AtomicLong();
+	private final AtomicLong bankRevision = new AtomicLong();
 	private NavigationButton navigation;
 	private volatile StudioPanel panel;
+	private volatile String scopeCharacter;
+	private volatile String requestedCharacter;
 	private final StudioDiagnostics diagnostics = new StudioDiagnostics();
 	private WikiClient wiki;
-	private java.util.concurrent.ExecutorService importWorker;
+	private final WikiClient.Limits wikiLimits = new WikiClient.Limits();
+	private ExecutorService importWorker;
 	private volatile boolean active;
 	private boolean indexing;
+	private final List<DpsNpc> dpsNpcIndex = new ArrayList<>();
+	private boolean indexingNpcs;
+	private boolean npcsIndexed;
+	private volatile int npcIndexRevision;
+	private final AtomicLong npcSearch = new AtomicLong();
 	private int nextItem;
 	private final ItemCatalogue catalogue = new ItemCatalogue();
+	private final StaticItemCache<Integer> bankStockIds = new StaticItemCache<>(4096,
+			id -> itemManager.getItemComposition(id).getPlaceholderTemplateId() == -1 ? itemManager.canonicalize(id) : -1);
+	private final StaticItemCache<StudioPanel.ItemInfo> ownedItemInfo = new StaticItemCache<>(4096, id ->
+	{
+		ItemComposition item = itemManager.getItemComposition(id);
+		ItemStats stats = equipmentStats(id);
+		return new StudioPanel.ItemInfo(id, item.getMembersName(), item.isStackable(),
+				stats != null && stats.getEquipment() != null ? stats.getEquipment().getSlot() : -1, null);
+	});
 	@Provides
 	LoadoutStudioConfig provideConfig(ConfigManager manager)
 	{
@@ -129,13 +211,20 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 	@Override
 	public String diagnosticRuneLiteVersion()
 	{
-		return net.runelite.client.RuneLiteProperties.getVersion();
+		return RuneLiteProperties.getVersion();
 	}
 
 	@Override
 	public void openIssuePage()
 	{
-		net.runelite.client.util.LinkBrowser.browse(StudioDiagnostics.ISSUE_URL);
+		LinkBrowser.browse(StudioDiagnostics.ISSUE_URL);
+	}
+
+	@Override
+	public void openItemWiki(String name)
+	{
+		LinkBrowser.browse("https://oldschool.runescape.wiki/w/Special:Search?search="
+				+ URLEncoder.encode(name, StandardCharsets.UTF_8));
 	}
 
 	@Override
@@ -148,35 +237,62 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 	protected void startUp()
 	{
 		active = true;
+		scopeCharacter = configManager.getRSProfileKey();
+		requestedCharacter = scopeCharacter;
+		migrateInfoboxMode();
 		diagnostics.clear();
 		diagnostics.enabled(config.localDiagnostics());
-		wiki = new WikiClient(http, gson, 2000, new WikiCacheFile(this::getPluginDirectory), config::wikiFreshDays);
+		wiki = new WikiClient(http, gson, 2000, new WikiCacheFile(this::getPluginDirectory), config::wikiFreshDays,
+				wikiLimits);
 		wiki.diagnostics(diagnostics);
 		potionStorage = new StudioPotionStorage(client, itemManager);
-		independentBank = new IndependentBankView(client, clientThread, bankSearch,
-				id -> bankFilter == null ? itemManager.canonicalize(id) : bankFilter.layoutItemId(id));
+		independentBank = new IndependentBankView(client, clientThread, bankSearch::layoutBank,
+				id ->
+				{
+					StudioBankFilter filter = bankFilter;
+					return filter == null ? itemManager.canonicalize(id) : filter.layoutItemId(id);
+				});
 		independentBank.potions(potionStorage);
 		independentBank.onChanged(this::localBankLayoutChanged);
 		independentBank.onFailure(error ->
 		{
 			diagnostics.failure(StudioDiagnostics.Operation.BANK_LAYOUT, error, 0);
-			if (bankFilter != null)
-				bankFilter.pause();
+			StudioBankFilter filter = bankFilter;
+			if (filter != null)
+			{
+				try
+				{
+					filter.pause();
+				}
+				catch (RuntimeException | AssertionError pauseError)
+				{
+					diagnostics.failure(StudioDiagnostics.Operation.BANK_FILTER, pauseError, 0);
+				}
+			}
 			reportBankStatus(
-					"Bank layout failed and was paused. Close and reopen the Bank, then review Diagnostics before retrying.");
+					"Bank layout failed and was paused. If the Bank view did not reset, close and reopen it.");
 		});
 		placeholderOverlay = new BankPlaceholderOverlay(client, independentBank, itemManager);
 		overlayManager.add(placeholderOverlay);
+		dpsOverlay = new DpsOverlay(() ->
+		{
+			if (!active || !config.dpsInfobox() || client.getGameState() != GameState.LOGGED_IN)
+				return false;
+			Widget bank = client.getWidget(InterfaceID.Bankmain.ITEMS);
+			return bank == null || bank.isHidden();
+		}, id -> itemManager.getImage(id, 1, false), config, client::getMouseCanvasPosition,
+				text -> tooltipManager.add(new Tooltip(text)));
+		overlayManager.add(dpsOverlay);
 		bankBuildRefresh = new BankBuildRefresh(task -> clientThread.invokeAtTickEnd(task),
 				this::refreshAfterBankBuild);
-		filterHotkey = new net.runelite.client.util.HotkeyListener(config::filterHotkey)
+		filterHotkey = new HotkeyListener(config::filterHotkey)
 		{
 			@Override
 			public void hotkeyPressed()
 			{
 				clientThread.invoke(() ->
 				{
-					net.runelite.api.widgets.Widget bank = client.getWidget(InterfaceID.Bankmain.ITEMS);
+					Widget bank = client.getWidget(InterfaceID.Bankmain.ITEMS);
 					if (!active || bank == null || bank.isHidden())
 						return;
 					String owner = recoveryOwner();
@@ -189,7 +305,7 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 			}
 		};
 		keyManager.registerKeyListener(filterHotkey);
-		importWorker = java.util.concurrent.Executors.newSingleThreadExecutor(r ->
+		importWorker = Executors.newSingleThreadExecutor(r ->
 		{
 			Thread t = new Thread(r, "loadout-local-import");
 			t.setDaemon(true);
@@ -199,7 +315,7 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 		{
 			public boolean bankOpen()
 			{
-				net.runelite.api.widgets.Widget w = client.getWidget(InterfaceID.Bankmain.ITEMS);
+				Widget w = client.getWidget(InterfaceID.Bankmain.ITEMS);
 				return client.getGameState() == GameState.LOGGED_IN && w != null && !w.isHidden()
 						&& w.getChildren() != null && w.getChildren().length > 0;
 			}
@@ -223,7 +339,7 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 
 			public int capacity()
 			{
-				net.runelite.api.widgets.Widget w = client.getWidget(InterfaceID.Bankmain.ITEMS);
+				Widget w = client.getWidget(InterfaceID.Bankmain.ITEMS);
 				return w == null || w.getChildren() == null ? 0 : w.getChildren().length;
 			}
 
@@ -236,7 +352,7 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 
 			public int[] currentLayout()
 			{
-				return independentBank.active() ? independentBank.layout() : null;
+				return independentBank.showing() ? independentBank.layout() : null;
 			}
 
 			public int canonicalize(int id)
@@ -249,7 +365,7 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 				return SetupVariationMapping.fuzzy(id);
 			}
 
-			public void register(String tag, java.util.function.IntPredicate matches)
+			public void register(String tag, IntPredicate matches)
 			{
 				activeBankMatches = matches;
 			}
@@ -264,7 +380,7 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 
 			public void title(String title)
 			{
-				net.runelite.api.widgets.Widget widget = client.getWidget(InterfaceID.Bankmain.TITLE);
+				Widget widget = client.getWidget(InterfaceID.Bankmain.TITLE);
 				if (widget != null && !title.equals(widget.getText()))
 					widget.setText(title);
 			}
@@ -305,6 +421,7 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 	protected void shutDown()
 	{
 		active = false;
+		clientThread.invoke(this::clearDpsMeasurement);
 		importRevision.incrementAndGet();
 		cancelItemInput();
 		if (wiki != null)
@@ -314,10 +431,13 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 		if (placeholderOverlay != null)
 			overlayManager.remove(placeholderOverlay);
 		placeholderOverlay = null;
+		if (dpsOverlay != null)
+			overlayManager.remove(dpsOverlay);
+		dpsOverlay = null;
 		if (filterHotkey != null)
 			keyManager.unregisterKeyListener(filterHotkey);
 		filterHotkey = null;
-		quickLinks = java.util.Collections.emptyList();
+		bankSections = Collections.emptyList();
 		gearObserver = null;
 		layoutObserver = null;
 		bankObserver = null;
@@ -340,9 +460,21 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 			panel = null;
 			navigation = null;
 		});
-		catalogue.clear();
-		indexing = false;
-		nextItem = 0;
+		int revision = ++npcIndexRevision;
+		// Index batches run on the client thread; reset their state there so a running batch cannot refill it.
+		clientThread.invoke(() ->
+		{
+			bankStockIds.clear();
+			ownedItemInfo.clear();
+			if (revision != npcIndexRevision)
+				return;
+			catalogue.clear();
+			dpsNpcIndex.clear();
+			indexingNpcs = false;
+			npcsIndexed = false;
+			indexing = false;
+			nextItem = 0;
+		});
 	}
 
 	private String ownedTag()
@@ -359,16 +491,23 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 	}
 
 	@Override
-	public void observeBank(Runnable observer)
+	public void observeBank(BiConsumer<Map<Integer, Integer>, Map<Integer, Integer>> observer)
 	{
 		bankObserver = observer;
+		if (observer != null)
+			clientThread.invoke(() ->
+			{
+				if (bankObserver == observer)
+					publishBankObservation();
+			});
 	}
 
 	private void localBankLayoutChanged()
 	{
-		if (bankFilter == null)
+		StudioBankFilter filter = bankFilter;
+		if (filter == null)
 			return;
-		JsonArray layout = bankFilter.readChangedLayout();
+		JsonArray layout = filter.readChangedLayout();
 		Consumer<JsonArray> observer = layoutObserver;
 		long revision = bankRevision.get();
 		if (layout != null && observer != null)
@@ -381,21 +520,21 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 
 	@Subscribe(
 			priority = -2)
-	public void onScriptCallbackEvent(net.runelite.api.events.ScriptCallbackEvent event)
+	public void onScriptCallbackEvent(ScriptCallbackEvent event)
 	{
 		if (active && independentBank != null)
 			independentBank.callback(event);
 	}
 
 	@Subscribe
-	public void onPluginChanged(net.runelite.client.events.PluginChanged event)
+	public void onPluginChanged(PluginChanged event)
 	{
 		if (event.getPlugin() instanceof BankTagsPlugin)
 			clientThread.invokeAtTickEnd(() ->
 			{
 				if (active && bankFilter != null)
 				{
-					reportBankStatus(bankFilter.apply(independentBank.active()));
+					applyBankFilter(independentBank.active());
 					bankBuildRefresh.request(false);
 				}
 			});
@@ -407,37 +546,235 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 	}
 
 	@Override
-	public void quickLinks(List<StudioPanel.QuickLink> links)
+	public void bankSections(List<StudioPanel.BankSection> sections)
 	{
-		quickLinks = java.util.Collections.unmodifiableList(new java.util.ArrayList<>(links));
+		bankSections = List.copyOf(sections);
 	}
 
 	@Subscribe
-	public void onMenuOpened(net.runelite.api.events.MenuOpened event)
+	public void onMenuOpened(MenuOpened event)
 	{
-		if (!active || panel == null || (!config.bankMenu() && !config.bankLayoutMenu()))
+		StudioPanel current = panel;
+		if (!active || current == null)
 			return;
-		net.runelite.api.MenuEntry[] entries = client.getMenu().getMenuEntries();
-		if (java.util.Arrays.stream(entries)
-				.anyMatch(e -> (e.getOption().equals("Loadout setups:") || e.getOption().equals("Loadout:"))))
+		MenuEntry[] entries = client.getMenu().getMenuEntries();
+		if (config.dpsNpcMenu() && entries.length < StudioBankMenu.ROOT_MENU_CAPACITY)
+		{
+			for (int i = entries.length - 1; i >= 0; i--)
+			{
+				NPC npc = entries[i].getNpc();
+				if (npc != null && npc.getName() != null)
+				{
+					int npcId = npc.getId();
+					String npcName = Text.removeTags(npc.getName());
+					// Index 1 keeps the entry just above Cancel instead of in the default Attack position.
+					client.getMenu().createMenuEntry(1).setOption("DPS").setTarget(npcName)
+							.setType(MenuAction.RUNELITE).onClick(e -> openNpcDps(npc, npcId, npcName));
+					break;
+				}
+			}
+		}
+		if (!config.bankMenu() && !config.bankLayoutMenu())
 			return;
-		if (java.util.Arrays.stream(entries).noneMatch(e -> e.getParam1() == InterfaceID.Bankmain.WORNITEMS_BUTTON
-				&& e.getType() == net.runelite.api.MenuAction.CC_OP && e.getIdentifier() == 1))
+		if (Arrays.stream(entries)
+				.anyMatch(e -> e.getType() == MenuAction.RUNELITE
+						&& (e.getOption().startsWith(StudioBankMenu.SECTION_PREFIX) || e.getOption().equals("Loadout:"))))
 			return;
-		String owner = recoveryOwner(), token = panel.bankMenuToken();
-		if (token == null && (!config.bankMenu() || quickLinks.isEmpty()))
+		if (Arrays.stream(entries).noneMatch(e -> e.getParam1() == InterfaceID.Bankmain.WORNITEMS_BUTTON
+				&& e.getType() == MenuAction.CC_OP && e.getIdentifier() == 1))
 			return;
-		StudioBankMenu.add(client.getMenu(), token != null, config.bankLayoutMenu(),
-				config.bankMenu() ? quickLinks : java.util.Collections.emptyList(),
+		String owner = recoveryOwner(), token = current.bankMenuToken();
+		StudioBankMenu.add(client.getMenu(), token != null, independentBank.showing(),
+				config.bankLayoutMenu(),
+				config.bankMenu() ? bankSections : Collections.emptyList(),
 				action -> runBankMenu(owner, token, action), id -> SwingUtilities.invokeLater(() ->
 				{
 					if (active && panel != null && owner.equals(recoveryOwner()))
-					{
-						if (navigation != null)
-							toolbar.openPanel(navigation);
 						panel.openSaved(id);
-					}
 				}));
+	}
+
+	private void openNpcDps(NPC npc, int npcId, String npcName)
+	{
+		if (!active || client.getGameState() != GameState.LOGGED_IN)
+			return;
+		NPCComposition composition = npc.getTransformedComposition();
+		if (composition == null)
+			composition = npc.getComposition();
+		DpsNpc selected = composition == null
+				? new DpsNpc(npcId, npcName, npc.getCombatLevel(), 1, DpsTarget.forNpc(npcId))
+				: DpsNpc.from(composition);
+		DpsAttackMode attackMode = GearContainers.dpsAttackMode(client);
+		clearDpsMeasurement();
+		boolean measuring = config.dpsInfobox();
+		if (measuring)
+		{
+			measuredNpc = npc;
+			measuredTarget = selected;
+			killMeasurement = new DpsKillMeasurement();
+		}
+		dpsResult(null);
+		String owner = recoveryOwner();
+		JsonObject gear = SetupCodec.blank("Currently worn equipment");
+		JsonObject setup = SetupCodec.setup(gear);
+		setup.add("eq", wornSnapshot());
+		int ammo = client.getVarpValue(VarPlayerID.DIZANAS_QUIVER_TEMP_AMMO);
+		int amount = client.getVarpValue(VarPlayerID.DIZANAS_QUIVER_TEMP_AMMO_AMOUNT);
+		if (ammo > 0 && amount > 0 && carriesDizanasQuiver(setup.getAsJsonArray("eq"),
+				snapshot(client.getItemContainer(InventoryID.INV), 28)))
+			setup.getAsJsonArray("qv").set(0, SetupCodec.item(ammo, amount));
+		int[] levels = {
+			client.getRealSkillLevel(Skill.ATTACK),
+			client.getRealSkillLevel(Skill.STRENGTH),
+			client.getRealSkillLevel(Skill.RANGED),
+			client.getRealSkillLevel(Skill.MAGIC)
+		};
+		SwingUtilities.invokeLater(() ->
+		{
+			if (active && panel != null && owner.equals(recoveryOwner()))
+			{
+				if (navigation != null)
+					toolbar.openPanel(navigation);
+				panel.openNpcDps(selected, gear, levels, attackMode);
+				if (!measuring)
+					panel.dpsMeasurementEnded();
+			}
+		});
+	}
+
+	private boolean carriesDizanasQuiver(JsonArray... containers)
+	{
+		for (JsonArray container : containers)
+			for (JsonElement item : container)
+				if (SetupCodec.id(item) > 0
+						&& GearContainers.isDizanasQuiver(itemManager.getItemComposition(SetupCodec.id(item)).getName()))
+					return true;
+		return false;
+	}
+
+	@Override
+	public void dpsNpcs(String query, Consumer<List<DpsNpc>> callback)
+	{
+		int revision = npcIndexRevision;
+		long search = npcSearch.incrementAndGet();
+		clientThread.invokeLater(() ->
+		{
+			// Only the newest search waits for the index; earlier keystrokes are superseded.
+			if (!active || revision != npcIndexRevision || search != npcSearch.get())
+				return true;
+			if (!npcsIndexed && !indexingNpcs && client.getIndexConfig() != null)
+			{
+				// RuneLite's config archive group for NPC definitions.
+				int[] ids = client.getIndexConfig().getFileIds(9);
+				if (ids != null && ids.length > 0)
+				{
+					indexingNpcs = true;
+					indexDpsNpcs(ids, revision);
+				}
+			}
+			if (indexingNpcs)
+				return false;
+			List<DpsNpc> matches = dpsNpcIndex.stream().filter(npc -> npc.matches(query))
+					.sorted(Comparator.comparing(npc -> !Integer.toString(npc.id).equals(query)))
+					.limit(60).collect(Collectors.toList());
+			SwingUtilities.invokeLater(() ->
+			{
+				if (active && revision == npcIndexRevision)
+					callback.accept(matches);
+			});
+			return true;
+		});
+	}
+
+	private void indexDpsNpcs(int[] ids, int revision)
+	{
+		int[] next = {0};
+		clientThread.invokeLater(() ->
+		{
+			if (!active || revision != npcIndexRevision)
+				return true;
+			int limit = Math.min(next[0] + 200, ids.length);
+			for (; next[0] < limit; next[0]++)
+			{
+				NPCComposition npc = client.getNpcDefinition(ids[next[0]]);
+				if (npc != null && npc.getName() != null && !npc.getName().isBlank()
+						&& !npc.getName().equalsIgnoreCase("null"))
+					dpsNpcIndex.add(DpsNpc.from(npc));
+			}
+			if (next[0] < ids.length)
+				return false;
+			dpsNpcIndex.sort(Comparator.comparing((DpsNpc npc) -> npc.name, String.CASE_INSENSITIVE_ORDER)
+					.thenComparingInt(npc -> npc.id));
+			indexingNpcs = false;
+			npcsIndexed = true;
+			return true;
+		});
+	}
+
+	private void clearDpsMeasurement()
+	{
+		measuredNpc = null;
+		measuredTarget = null;
+		killMeasurement = null;
+		StudioPanel current = panel;
+		if (current != null)
+			SwingUtilities.invokeLater(current::dpsMeasurementEnded);
+	}
+
+	@Subscribe
+	public void onHitsplatApplied(HitsplatApplied event)
+	{
+		if (!active || killMeasurement == null || measuredNpc != event.getActor() || !event.getHitsplat().isMine())
+			return;
+		DpsOverlay overlay = dpsOverlay;
+		if (overlay == null)
+			return;
+		killMeasurement.hit(client.getTickCount(), event.getHitsplat().getAmount());
+		killMeasurement.captureBaseline(overlay.result(), measuredTarget);
+	}
+
+	@Subscribe
+	public void onActorDeath(ActorDeath event)
+	{
+		if (active && killMeasurement != null && measuredNpc == event.getActor())
+			killMeasurement.end(client.getTickCount());
+	}
+
+	@Subscribe
+	public void onNpcDespawned(NpcDespawned event)
+	{
+		if (active && killMeasurement != null && measuredNpc == event.getNpc() && !killMeasurement.ending())
+		{
+			DpsOverlay.Result baseline = killMeasurement.baseline();
+			DpsOverlay overlay = dpsOverlay;
+			if (baseline != null && overlay != null)
+				overlay.clearMeasured(baseline);
+			clearDpsMeasurement();
+		}
+	}
+
+	@Subscribe
+	public void onGameTick(GameTick event)
+	{
+		DpsOverlay overlay = dpsOverlay;
+		if (!active || killMeasurement == null || overlay == null)
+			return;
+		if (!config.dpsInfobox())
+		{
+			DpsOverlay.Result baseline = killMeasurement.baseline();
+			if (baseline != null)
+				overlay.clearMeasured(baseline);
+			clearDpsMeasurement();
+			return;
+		}
+		int tick = client.getTickCount();
+		killMeasurement.captureBaseline(overlay.result(), measuredTarget);
+		DpsOverlay.Result baseline = killMeasurement.baseline();
+		Double actual = killMeasurement.dps(tick);
+		if (baseline != null && actual != null)
+			overlay.showMeasured(baseline, actual);
+		if (killMeasurement.finished(tick))
+			clearDpsMeasurement();
 	}
 
 	private void runBankMenu(String owner, String token, Consumer<StudioPanel> action)
@@ -459,32 +796,56 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 	{
 		clientThread.invoke(() ->
 		{
-			if (active && bankFilter != null)
-				bankFilter.pause();
+			StudioBankFilter filter = bankFilter;
+			if (active && filter != null)
+				filter.pause();
 		});
 	}
 
 	@Subscribe
-	public void onMenuOptionClicked(net.runelite.api.events.MenuOptionClicked event)
+	public void onMenuOptionClicked(MenuOptionClicked event)
 	{
 		if (active && independentBank != null)
-			independentBank.rewrite(event);
-		if (!active || bankFilter == null
-				|| net.runelite.api.widgets.WidgetUtil.componentToInterface(event.getParam1()) != InterfaceID.BANKMAIN)
+		{
+			try
+			{
+				independentBank.rewrite(event);
+			}
+			catch (RuntimeException | AssertionError error)
+			{
+				event.consume();
+				independentBank.failLayout(error);
+			}
+		}
+		StudioBankFilter filter = bankFilter;
+		if (!active || filter == null
+				|| WidgetUtil.componentToInterface(event.getParam1()) != InterfaceID.BANKMAIN)
 			return;
 		String option = event.getMenuEntry().getOption();
 		if (option.startsWith("View tab") || option.equals("View tag tab") || option.equals("View all items")
 				|| event.getParam1() == InterfaceID.Bankmain.POTIONSTORE_BUTTON)
-			bankFilter.pause();
+		{
+			String status = option.equals("View all items") ? StudioBankFilter.SHOWING_ALL : StudioBankFilter.PAUSED;
+			reportBankStatus(filter.pause(status));
+		}
 	}
 
 	@Subscribe
-	public void onWidgetLoaded(net.runelite.api.events.WidgetLoaded event)
+	public void onWidgetClosed(WidgetClosed event)
 	{
-		if (active && bankFilter != null && event.getGroupId() == InterfaceID.BANKMAIN)
+		StudioBankFilter filter = bankFilter;
+		if (active && filter != null && event.getGroupId() == InterfaceID.BANKMAIN)
+			reportBankStatus(filter.bankClosed());
+	}
+
+	@Subscribe
+	public void onWidgetLoaded(WidgetLoaded event)
+	{
+		StudioBankFilter filter = bankFilter;
+		if (active && filter != null && event.getGroupId() == InterfaceID.BANKMAIN)
 		{
 			potionStorage.invalidate();
-			bankFilter.bankOpened();
+			filter.bankOpened();
 			bankBuildRefresh.request(true);
 		}
 	}
@@ -545,8 +906,9 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 	@Subscribe
 	public void onClientTick(ClientTick event)
 	{
-		if (active && independentBank != null && independentBank.active() && bankFilter != null)
-			bankFilter.refreshTitle();
+		StudioBankFilter filter = bankFilter;
+		if (active && independentBank != null && independentBank.showing() && filter != null)
+			filter.refreshTitle();
 		if (!active || !gearDirty || client.getGameState() != GameState.LOGGED_IN)
 			return;
 		gearDirty = false;
@@ -571,11 +933,18 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 	public void onConfigChanged(ConfigChanged event)
 	{
 		if (active && LoadoutStudioConfig.GROUP.equals(event.getGroup())
+				&& (event.getKey().startsWith("dpsBarrel") || event.getKey().equals("dpsDefaultMagicBoost")))
+			SwingUtilities.invokeLater(() ->
+			{
+				if (active && panel != null)
+					panel.dpsPreferencesChanged(event.getKey().equals("dpsDefaultMagicBoost"));
+			});
+		if (active && LoadoutStudioConfig.GROUP.equals(event.getGroup())
 				&& event.getKey().equals("respectOtherBankFilters"))
 			clientThread.invokeAtTickEnd(() ->
 			{
 				if (active && bankFilter != null)
-					reportBankStatus(bankFilter.apply());
+					applyBankFilter(false);
 			});
 		if (active && LoadoutStudioConfig.GROUP.equals(event.getGroup())
 				&& LoadoutStudioConfig.isPreferenceKey(event.getKey()))
@@ -597,31 +966,43 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 			bankObservedAt = 0;
 			if (potionStorage != null)
 				potionStorage.clear();
+			publishBankObservation();
 		});
 	}
 
 	private void observeBank()
 	{
-		net.runelite.api.widgets.Widget widget = client.getWidget(InterfaceID.Bankmain.ITEMS);
+		Widget widget = client.getWidget(InterfaceID.Bankmain.ITEMS);
 		ItemContainer bank = client.getItemContainer(InventoryID.BANK);
 		if (client.getGameState() != GameState.LOGGED_IN || widget == null || widget.isHidden() || bank == null)
 			return;
 		boolean firstObservation = bankObservedAt == 0;
-		java.util.Map<Integer, Integer> before = new java.util.LinkedHashMap<>(observedBank);
+		Map<Integer, Integer> before = new LinkedHashMap<>(observedBank);
 		observedBank.clear();
 		for (Item item : bank.getItems())
-			if (item.getId() > 0 && item.getQuantity() > 0
-					&& itemManager.getItemComposition(item.getId()).getPlaceholderTemplateId() == -1)
-				observedBank.merge(itemManager.canonicalize(item.getId()), item.getQuantity(),
-						(a, b) -> (int) Math.min(Integer.MAX_VALUE, (long) a + b));
+		{
+			int id = item.getId() > 0 && item.getQuantity() > 0 ? bankStockIds.get(item.getId()) : -1;
+			if (id > 0)
+				observedBank.merge(id, item.getQuantity(), (a, b) -> (int) Math.min(Integer.MAX_VALUE, (long) a + b));
+		}
 		bankObservedAt = System.currentTimeMillis();
-		if ((firstObservation || !before.equals(observedBank)) && bankObserver != null)
+		if (firstObservation || !before.equals(observedBank))
+			publishBankObservation();
+	}
+
+	private void publishBankObservation()
+	{
+		BiConsumer<Map<Integer, Integer>, Map<Integer, Integer>> observer = bankObserver;
+		if (observer != null)
 		{
 			String owner = recoveryOwner();
+			Map<Integer, Integer> snapshot = bankObservedAt == 0 ? null : Map.copyOf(observedBank);
+			Map<Integer, Integer> doses = potionStorage == null
+					? Map.of() : potionStorage.storedDoses();
 			SwingUtilities.invokeLater(() ->
 			{
-				if (active && owner.equals(recoveryOwner()) && bankObserver != null)
-					bankObserver.run();
+				if (active && owner.equals(recoveryOwner()) && bankObserver == observer)
+					observer.accept(snapshot, doses);
 			});
 		}
 	}
@@ -641,11 +1022,11 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 				return;
 			}
 			observeBank();
-			java.util.Map<Integer, Integer> amounts = new java.util.LinkedHashMap<>(observedBank);
+			Map<Integer, Integer> amounts = new LinkedHashMap<>(observedBank);
 			if (potionStorage != null)
 				potionStorage.counts().forEach((id, count) -> amounts.merge(id, count,
 						(a, b) -> (int) Math.min(Integer.MAX_VALUE, (long) a + b)));
-			java.util.Map<Integer, StudioPanel.ItemInfo> details = new java.util.LinkedHashMap<>();
+			Map<Integer, StudioPanel.ItemInfo> details = new LinkedHashMap<>();
 			for (int container : new int[]{InventoryID.INV, InventoryID.WORN})
 			{
 				ItemContainer items = client.getItemContainer(container);
@@ -655,18 +1036,14 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 							amounts.merge(itemManager.canonicalize(item.getId()), item.getQuantity(),
 									(a, b) -> (int) Math.min(Integer.MAX_VALUE, (long) a + b));
 			}
-			java.util.Set<Integer> ids = new java.util.LinkedHashSet<>(amounts.keySet());
-			for (com.google.gson.JsonElement e : BankLayouts.items(expected))
+			addStoredContainerStock(amounts);
+			Set<Integer> ids = new LinkedHashSet<>(amounts.keySet());
+			for (JsonElement e : BankLayouts.items(expected))
 				if (SetupCodec.id(e) > 0)
 					ids.add(SetupCodec.id(e));
 			for (int id : ids)
-			{
-				ItemComposition item = itemManager.getItemComposition(id);
-				ItemStats stats = equipmentStats(id);
-				details.put(id, new StudioPanel.ItemInfo(id, item.getMembersName(), item.isStackable(),
-						stats != null && stats.getEquipment() != null ? stats.getEquipment().getSlot() : -1, null));
-			}
-			net.runelite.api.widgets.Widget widget = client.getWidget(InterfaceID.Bankmain.ITEMS);
+				details.put(id, ownedItemInfo.get(id));
+			Widget widget = client.getWidget(InterfaceID.Bankmain.ITEMS);
 			OwnedGear result = new OwnedGear(amounts, details, bankObservedAt, widget != null && !widget.isHidden());
 			SwingUtilities.invokeLater(() ->
 			{
@@ -679,6 +1056,21 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 	@Subscribe
 	public void onGameStateChanged(GameStateChanged event)
 	{
+		if (event.getGameState() == GameState.LOGIN_SCREEN || event.getGameState() == GameState.HOPPING)
+		{
+			DpsOverlay.Result baseline = killMeasurement == null ? null : killMeasurement.baseline();
+			clearDpsMeasurement();
+			if (event.getGameState() == GameState.LOGIN_SCREEN)
+				dpsResult(null);
+			else
+			{
+				DpsOverlay overlay = dpsOverlay;
+				if (baseline != null && overlay != null)
+					overlay.clearMeasured(baseline);
+			}
+		}
+		if (event.getGameState() == GameState.HOPPING)
+			gearEpoch++;
 		if (event.getGameState() == GameState.LOGGED_IN)
 		{
 			indexItems();
@@ -687,7 +1079,13 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 		}
 		else if (event.getGameState() == GameState.LOGIN_SCREEN)
 		{
-			clearBankFilter();
+			long revision = bankRevision.incrementAndGet();
+			StudioBankFilter filter = bankFilter;
+			clientThread.invoke(() ->
+			{
+				if (filter != null && revision == bankRevision.get())
+					filter.suspend();
+			});
 			gearEpoch++;
 			lastGear = null;
 			clearBankObservation();
@@ -706,7 +1104,15 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 	{
 		if (independentBank != null
 				&& (event.getScriptId() == ScriptID.BANKMAIN_BUILD || event.getScriptId() == ScriptID.BANKMAIN_INIT))
-			independentBank.removeCopies();
+		{
+			BankTagsPlugin tags = coreBankTags();
+			// Bank Tags also renders Inventory Setups. Let its script finish without our filter.
+			independentBank.prepareBuild(tags != null && tags.getActiveTag() != null);
+		}
+		StudioBankFilter filter = bankFilter;
+		if (event.getScriptId() == ScriptID.BANKMAIN_SEARCH_TOGGLE && active && filter != null
+				&& independentBank != null && independentBank.showing())
+			reportBankStatus(filter.pause(StudioBankFilter.PAUSED));
 		if (event.getScriptId() == ScriptID.BANKMAIN_INIT)
 		{
 			if (potionStorage != null)
@@ -721,7 +1127,8 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 
 	private void refreshAfterBankBuild(boolean opening)
 	{
-		if (!active || bankFilter == null)
+		StudioBankFilter filter = bankFilter;
+		if (!active || filter == null)
 			return;
 		try
 		{
@@ -738,19 +1145,46 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 							"Potion storage could not be read. Bank items remain available; reopen the Bank to retry.");
 				}
 			observeBank();
+			publishBankObservation();
 			BankTagsPlugin tags = coreBankTags();
-			if (opening || bankFilter.waiting()
+			if (opening || filter.waiting()
 					|| independentBank.active() && tags != null && tags.getActiveTag() != null)
-				reportBankStatus(bankFilter.apply(independentBank.active()));
-			bankFilter.refreshTitle();
-			if (independentBank.active())
+				applyBankFilter(false);
+			filter.refreshTitle();
+			if (independentBank.showing())
 				independentBank.arrange();
+		}
+		catch (RuntimeException | AssertionError error)
+		{
+			independentBank.failLayout(error);
+		}
+	}
+
+	/** Filter problems keep their own message and pause the filter; they are not Bank layout failures. */
+	private void applyBankFilter(boolean explicit)
+	{
+		StudioBankFilter filter = bankFilter;
+		if (filter == null)
+			return;
+		try
+		{
+			reportBankStatus(filter.apply(explicit));
 		}
 		catch (RuntimeException ex)
 		{
 			diagnostics.failure(StudioDiagnostics.Operation.BANK_FILTER, ex, 0);
-			bankFilter.clear();
-			reportBankStatus(ex.getMessage());
+			String message = ex instanceof IllegalArgumentException && ex.getMessage() != null
+					&& !ex.getMessage().isEmpty()
+					? ex.getMessage() : "The Bank filter could not be applied and was paused.";
+			try
+			{
+				filter.pause(message);
+			}
+			catch (RuntimeException pauseError)
+			{
+				diagnostics.failure(StudioDiagnostics.Operation.BANK_FILTER, pauseError, 0);
+			}
+			reportBankStatus(message);
 		}
 	}
 
@@ -767,28 +1201,71 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 	@Subscribe
 	public void onRuneScapeProfileChanged(RuneScapeProfileChanged event)
 	{
-		reload();
+		String next = characterSwitch(requestedCharacter, event);
+		if (next == null)
+			return;
+		requestedCharacter = next;
+		resetSession();
+		SwingUtilities.invokeLater(() ->
+		{
+			StudioPanel current = panel;
+			if (active && current != null)
+				current.switchScope(() -> scopeCharacter = next);
+			else
+				scopeCharacter = next;
+		});
+	}
+
+	/**
+	 * Logging out or changing world on the login screen clears the RuneScape profile; the character scope
+	 * stays until another character logs in.
+	 */
+	static String characterSwitch(String current, RuneScapeProfileChanged event)
+	{
+		String next = event.getNewProfile();
+		return next == null || next.equals(current) ? null : next;
 	}
 
 	@Subscribe
 	public void onProfileChanged(ProfileChanged event)
 	{
+		migrateInfoboxMode();
 		reload();
+	}
+
+	private void migrateInfoboxMode()
+	{
+		String group = LoadoutStudioConfig.GROUP;
+		String legacyMini = configManager.getConfiguration(group, "dpsInfoboxMini");
+		if (legacyMini == null)
+			return;
+		// Native configuration may already have written the new STANDARD default.
+		if (Boolean.parseBoolean(legacyMini))
+			configManager.setConfiguration(group, "dpsInfoboxMode", LoadoutStudioConfig.InfoboxMode.MINI);
+		configManager.unsetConfiguration(group, "dpsInfoboxMini");
 	}
 
 	private void reload()
 	{
+		resetSession();
+		SwingUtilities.invokeLater(() ->
+		{
+			StudioPanel current = panel;
+			if (active && current != null)
+				current.reloadScope();
+		});
+	}
+
+	private void resetSession()
+	{
+		clientThread.invoke(this::clearDpsMeasurement);
+		dpsResult(null);
 		importRevision.incrementAndGet();
 		clearBankFilter();
 		gearEpoch++;
 		lastGear = null;
 		clearBankObservation();
 		gearDirty = true;
-		SwingUtilities.invokeLater(() ->
-		{
-			if (active && panel != null)
-				panel.reloadScope();
-		});
 	}
 
 	@Override
@@ -797,8 +1274,9 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 		long revision = bankRevision.incrementAndGet();
 		clientThread.invoke(() ->
 		{
-			if (bankFilter != null && revision == bankRevision.get())
-				bankFilter.clear();
+			StudioBankFilter filter = bankFilter;
+			if (filter != null && revision == bankRevision.get())
+				filter.clear();
 		});
 	}
 
@@ -824,16 +1302,22 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 		long revision = bankRevision.incrementAndGet();
 		clientThread.invoke(() ->
 		{
-			if (!active || bankFilter == null || revision != bankRevision.get()
-					|| !java.util.Objects.equals(scope, scope()))
+			StudioBankFilter filter = bankFilter;
+			if (!active || filter == null || revision != bankRevision.get()
+					|| !Objects.equals(scope, scope()))
 				return;
 			layoutObserver = layoutChanged;
 			String result;
 			try
 			{
-				result = bankFilter.select(snapshot, explicit);
+				// An explicit loadout choice ends an open native Bank search, which would otherwise be ignored.
+				if (explicit && client.getVarcIntValue(VarClientID.MESLAYERMODE)
+						== InputType.SEARCH.getType()
+						&& BankLayouts.items(snapshot).stream().anyMatch(item -> SetupCodec.id(item) > 0))
+					bankSearch.reset(true);
+				result = filter.select(snapshot, explicit);
 				diagnostics.completed(StudioDiagnostics.Operation.BANK_FILTER,
-						result.startsWith("Another Bank filter")
+						result.startsWith(StudioBankFilter.OTHER_FILTER)
 								? StudioDiagnostics.Outcome.EXPECTED_STATE
 								: StudioDiagnostics.Outcome.SUCCESS,
 						started);
@@ -841,7 +1325,7 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 			catch (RuntimeException ex)
 			{
 				diagnostics.failure(StudioDiagnostics.Operation.BANK_FILTER, ex, started);
-				bankFilter.clear();
+				filter.clear();
 				result = ex.getMessage();
 			}
 			String message = result;
@@ -865,18 +1349,21 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 				SwingUtilities.invokeLater(() -> error.accept("Log in to use the RuneLite chatbox Item Search."));
 				return;
 			}
-			net.runelite.client.game.chatbox.ChatboxItemSearch input = chatboxSearch.get();
+			ChatboxItemSearch input = chatboxSearch.get();
 			ownedChatbox = input;
 			input.value("");
-			input.tooltipText("Set slot to").onItemSelected(id ->
+			// Enter selects on the AWT key thread; canonicalize needs the client thread.
+			input.tooltipText("Set slot to").onItemSelected(id -> clientThread.invoke(() ->
 			{
+				if (!active)
+					return;
 				int selected = ItemCatalogue.selectionId(itemManager.canonicalize(id));
 				SwingUtilities.invokeLater(() ->
 				{
 					if (active)
 						chosen.accept(selected);
 				});
-			}).build();
+			})).build();
 			diagnostics.completed(StudioDiagnostics.Operation.ITEM_SEARCH, StudioDiagnostics.Outcome.SUCCESS, 0);
 			SwingUtilities.invokeLater(() -> client.getCanvas().requestFocusInWindow());
 		});
@@ -894,7 +1381,7 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 				SwingUtilities.invokeLater(() -> error.accept("Log in to enter a quantity in the RuneLite chatbox."));
 				return;
 			}
-			net.runelite.client.game.chatbox.ChatboxTextInput input = chatbox
+			ChatboxTextInput input = chatbox
 					.openTextInput("Enter amount (16k = 16000; 0 = unlimited)").value(initial)
 					.onDone((Consumer<String>) (value -> SwingUtilities.invokeLater(() ->
 					{
@@ -921,31 +1408,50 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 	@Override
 	public void openSupportPage()
 	{
-		net.runelite.client.util.LinkBrowser.browse(StudioPanel.COFFEE_URL);
+		LinkBrowser.browse(StudioPanel.COFFEE_URL);
+	}
+
+	private StudioProfileStorage profileStorage()
+	{
+		var profile = configManager.getProfile();
+		String profileId = profile == null ? "guest" : Long.toString(profile.getId());
+		String character = scopeCharacter;
+		String group = LoadoutStudioConfig.GROUP;
+		return new StudioProfileStorage(profileId, character,
+				key -> configManager.getConfiguration(group, character, key),
+				(key, value) -> configManager.setConfiguration(group, character, key, value));
 	}
 
 	@Override
 	public String scope()
 	{
-		return configManager.getRSProfileKey();
+		return profileStorage().scope();
+	}
+
+	@Override
+	public boolean guestLibrary()
+	{
+		return scopeCharacter == null;
 	}
 
 	@Override
 	public String read(String scope)
 	{
-		return configManager.getConfiguration(LoadoutStudioConfig.GROUP, scope, "library-v1");
+		StudioProfileStorage storage = profileStorage();
+		return storage.scope().equals(scope) ? storage.read("library-v1") : null;
 	}
 
 	@Override
 	public void save(String scope, String text)
 	{
-		if (!java.util.Objects.equals(scope, scope()))
+		StudioProfileStorage storage = profileStorage();
+		if (!storage.scope().equals(scope))
 			throw new IllegalStateException("Profile changed. Reopen the setup before saving.");
-		configManager.setConfiguration(LoadoutStudioConfig.GROUP, scope, "library-v1", text);
+		storage.write("library-v1", text);
 	}
 
 	@Override
-	public void fetchWiki(String url, java.util.function.BiConsumer<String, String> callback)
+	public void fetchWiki(String url, BiConsumer<String, String> callback)
 	{
 		long started = System.nanoTime();
 		wiki.fetch(url, (text, error) ->
@@ -963,7 +1469,7 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 
 	@Override
 	public void fetchWikiPage(String url, boolean preferStrategies,
-			java.util.function.BiConsumer<WikiClient.Page, String> callback)
+			BiConsumer<WikiClient.Page, String> callback)
 	{
 		fetchWikiPage(url, preferStrategies, false, callback);
 	}
@@ -971,38 +1477,34 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 	@Override
 	public String recoveryOwner()
 	{
-		return String.valueOf(configManager.getProfile() == null ? "guest" : configManager.getProfile().getId()) + ":"
-				+ scope();
+		return scope();
 	}
 
 	@Override
 	public String readRecovery(String expectedScope, String owner)
 	{
-		return owner.equals(recoveryOwner())
-				? configManager.getConfiguration(LoadoutStudioConfig.GROUP, expectedScope, "draft-v1")
-				: null;
+		StudioProfileStorage storage = profileStorage();
+		return storage.scope().equals(owner) && storage.scope().equals(expectedScope)
+				? storage.read("draft-v1") : null;
 	}
 
 	@Override
 	public void saveRecovery(String expectedScope, String owner, String text)
 	{
-		if (!owner.equals(recoveryOwner()) || !java.util.Objects.equals(expectedScope, scope()))
-			return;
-		if (text == null)
-			configManager.unsetConfiguration(LoadoutStudioConfig.GROUP, expectedScope, "draft-v1");
-		else
-			configManager.setConfiguration(LoadoutStudioConfig.GROUP, expectedScope, "draft-v1", text);
+		StudioProfileStorage storage = profileStorage();
+		if (storage.scope().equals(owner) && storage.scope().equals(expectedScope))
+			storage.write("draft-v1", text);
 	}
 
 	@Override
-	public void compareSetup(JsonObject expected, boolean ignoreAmmo, Consumer<java.util.Set<String>> success,
+	public void compareSetup(JsonObject expected, boolean ignoreAmmo, Consumer<Set<String>> success,
 			Consumer<String> error)
 	{
 		capture(actual -> clientThread.invoke(() ->
 		{
 			if (!active)
 				return;
-			java.util.Set<String> result = SetupComparison.differences(expected, actual, ignoreAmmo,
+			Set<String> result = SetupComparison.differences(expected, actual, ignoreAmmo,
 					id -> SetupVariationMapping.fuzzy(itemManager.canonicalize(id)));
 			SwingUtilities.invokeLater(() ->
 			{
@@ -1028,7 +1530,7 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 					public List<String> keys(String group, String prefix)
 					{
 						String whole = ConfigManager.getWholeKey(group, null, prefix);
-						List<String> keys = new java.util.ArrayList<>();
+						List<String> keys = new ArrayList<>();
 						for (String key : configManager.getConfigurationKeys(whole))
 							keys.add(key.substring(whole.length() - prefix.length()));
 						return keys;
@@ -1059,10 +1561,17 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 
 	@Override
 	public void fetchWikiPage(String url, boolean preferStrategies, boolean refresh,
-			java.util.function.BiConsumer<WikiClient.Page, String> callback)
+			BiConsumer<WikiClient.Page, String> callback)
+	{
+		openWikiPage(url, preferStrategies, refresh, callback);
+	}
+
+	@Override
+	public Runnable openWikiPage(String url, boolean preferStrategies, boolean refresh,
+			BiConsumer<WikiClient.Page, String> callback)
 	{
 		long started = System.nanoTime();
-		wiki.fetchPage(url, preferStrategies, refresh, (page, error) ->
+		return wiki.fetchPage(url, preferStrategies, refresh, (page, error) ->
 		{
 			diagnostics.completed(StudioDiagnostics.Operation.WIKI_PAGE,
 					error == null ? StudioDiagnostics.Outcome.SUCCESS : StudioDiagnostics.Outcome.SERVICE_FAILURE,
@@ -1157,7 +1666,7 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 	}
 
 	@Override
-	public void searchWiki(String query, java.util.function.BiConsumer<List<String>, String> callback)
+	public void searchWiki(String query, BiConsumer<List<String>, String> callback)
 	{
 		long started = System.nanoTime();
 		wiki.search(query, (titles, error) ->
@@ -1185,8 +1694,11 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 		if (!active || indexing || client.getItemCount() < 1 || nextItem >= client.getItemCount())
 			return;
 		indexing = true;
+		int revision = npcIndexRevision;
 		clientThread.invokeLater(() ->
 		{
+			if (revision != npcIndexRevision)
+				return true;
 			if (!active)
 			{
 				indexing = false;
@@ -1198,10 +1710,12 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 				ItemComposition composition = itemManager.getItemComposition(nextItem);
 				ItemStats stats = equipmentStats(nextItem);
 				int slot = stats != null && stats.getEquipment() != null ? stats.getEquipment().getSlot() : -1;
+				boolean twoHanded = stats != null && stats.getEquipment() != null && stats.getEquipment().isTwoHanded();
 				catalogue.add(nextItem, composition.getMembersName(), composition.isStackable(), composition.getNote(),
 						composition.getPlaceholderTemplateId(), slot, composition.isGeTradeable(),
-						composition.getInventoryActions() != null && java.util.Arrays
-								.stream(composition.getInventoryActions()).anyMatch(java.util.Objects::nonNull));
+						composition.getInventoryActions() != null && Arrays
+								.stream(composition.getInventoryActions()).anyMatch(Objects::nonNull),
+						twoHanded);
 				catalogue.bankId(nextItem, itemManager.canonicalize(nextItem));
 			}
 			if (nextItem < client.getItemCount())
@@ -1217,6 +1731,85 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 		ItemStats stats = itemManager.getItemStats(id);
 		int base = EquipmentVariants.combatBase(id);
 		return (stats == null || stats.getEquipment() == null) && base != id ? itemManager.getItemStats(base) : stats;
+	}
+
+	@Override
+	public void dpsResult(DpsOverlay.Result result)
+	{
+		DpsOverlay overlay = dpsOverlay;
+		if (overlay != null && active)
+			overlay.setResult(result);
+	}
+
+	@Override
+	public void dpsWornGear(Consumer<int[]> callback)
+	{
+		long epoch = gearEpoch;
+		clientThread.invoke(() ->
+		{
+			ItemContainer worn = client.getItemContainer(InventoryID.WORN);
+			if (!active || worn == null || client.getGameState() != GameState.LOGGED_IN)
+				return;
+			int[] ids = new int[14];
+			for (int slot = 0; slot < ids.length; slot++)
+			{
+				Item item = worn.getItem(slot);
+				ids[slot] = item == null ? -1 : item.getId();
+			}
+			SwingUtilities.invokeLater(() ->
+			{
+				if (active && epoch == gearEpoch)
+					callback.accept(ids);
+			});
+		});
+	}
+
+	@Override
+	public void dpsGear(int[] ids, Consumer<DpsScenario.Gear> callback)
+	{
+		clientThread.invoke(() ->
+		{
+			DpsScenario.Gear gear = new DpsScenario.Gear();
+			if (active)
+			{
+				for (int slot = 0; slot < ids.length; slot++)
+				{
+					int id = ids[slot];
+					if (id < 1 || !DpsAmmo.appliesToSlot(ids, slot))
+						continue;
+					ItemStats stats = equipmentStats(id);
+					if (stats == null || stats.getEquipment() == null)
+					{
+						gear.error = "Equipment bonuses unavailable for item " + id + ".";
+						break;
+					}
+					var item = stats.getEquipment();
+					if (slot > EquipmentInventorySlot.AMMO.getSlotIdx())
+					{
+						gear.rangedStrength += item.getRstr();
+						continue;
+					}
+					gear.attack.merge(CombatEstimate.Style.STAB, item.getAstab(), Integer::sum);
+					gear.attack.merge(CombatEstimate.Style.SLASH, item.getAslash(), Integer::sum);
+					gear.attack.merge(CombatEstimate.Style.CRUSH, item.getAcrush(), Integer::sum);
+					gear.attack.merge(CombatEstimate.Style.RANGED, item.getArange(), Integer::sum);
+					gear.attack.merge(CombatEstimate.Style.MAGIC, item.getAmagic(), Integer::sum);
+					gear.meleeStrength += item.getStr();
+					gear.rangedStrength += item.getRstr();
+					gear.magicDamage += item.getMdmg();
+					if (slot == EquipmentInventorySlot.WEAPON.getSlotIdx())
+					{
+						gear.ticks = item.getAspeed();
+						gear.weaponRangedAttack = item.getArange();
+					}
+				}
+			}
+			SwingUtilities.invokeLater(() ->
+			{
+				if (active)
+					callback.accept(gear);
+			});
+		});
 	}
 
 	@Override
@@ -1264,17 +1857,17 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 			}
 			JsonObject p = SetupCodec.blank("Current gear"), s = SetupCodec.setup(p);
 			s.add("inv", snapshot(client.getItemContainer(InventoryID.INV), 28));
-			s.add("eq", snapshot(client.getItemContainer(InventoryID.WORN), 14));
+			s.add("eq", wornSnapshot());
 			boolean pouch = false, divine = false, quiver = false;
 			for (String key : new String[]{"inv", "eq"})
-				for (com.google.gson.JsonElement e : s.getAsJsonArray(key))
+				for (JsonElement e : s.getAsJsonArray(key))
 					if (SetupCodec.id(e) > 0)
 					{
 						String name = itemManager.getItemComposition(SetupCodec.id(e)).getName()
 								.toLowerCase(Locale.ROOT);
 						pouch |= name.contains("rune pouch");
 						divine |= name.contains("divine rune pouch");
-						quiver |= name.contains("dizana") && (name.contains("quiver") || name.contains("max cape"));
+						quiver |= GearContainers.isDizanasQuiver(name);
 					}
 			if (pouch)
 			{
@@ -1282,12 +1875,12 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 						VarbitID.RUNE_POUCH_TYPE_4};
 				int[] amounts = {VarbitID.RUNE_POUCH_QUANTITY_1, VarbitID.RUNE_POUCH_QUANTITY_2,
 						VarbitID.RUNE_POUCH_QUANTITY_3, VarbitID.RUNE_POUCH_QUANTITY_4};
-				// Rune pouch enum 982 is the cache's rune-type-to-item mapping (no gameval constant is provided).
+				EnumComposition runes = client.getEnum(EnumID.RUNEPOUCH_RUNE);
 				for (int i = 0; i < (divine ? 4 : 3); i++)
 				{
 					int type = client.getVarbitValue(types[i]), amount = client.getVarbitValue(amounts[i]);
 					if (type > 0 && amount > 0)
-						s.getAsJsonArray("rp").set(i, SetupCodec.item(client.getEnum(982).getIntValue(type), amount));
+						s.getAsJsonArray("rp").set(i, SetupCodec.item(runes.getIntValue(type), amount));
 				}
 			}
 			if (quiver)
@@ -1306,6 +1899,57 @@ public class LoadoutStudioPlugin extends Plugin implements StudioPanel.Host
 					callback.accept(p);
 			});
 		});
+	}
+
+	/** Quiver, Rune Pouch and Bolt Pouch contents are owned stock too; planned amounts for them are reserved. */
+	private void addStoredContainerStock(Map<Integer, Integer> amounts)
+	{
+		BiConsumer<Integer, Integer> add = (id, amount) ->
+		{
+			if (id > 0 && amount > 0)
+				amounts.merge(itemManager.canonicalize(id), amount,
+						(a, b) -> (int) Math.min(Integer.MAX_VALUE, (long) a + b));
+		};
+		add.accept(client.getVarpValue(VarPlayerID.DIZANAS_QUIVER_TEMP_AMMO),
+				client.getVarpValue(VarPlayerID.DIZANAS_QUIVER_TEMP_AMMO_AMOUNT));
+		boolean divine = amounts.entrySet().stream()
+				.anyMatch(e -> e.getValue() > 0 && EquipmentVariants.divinePouch(e.getKey()));
+		boolean pouch = divine || amounts.entrySet().stream()
+				.anyMatch(e -> e.getValue() > 0 && EquipmentVariants.runePouch(e.getKey()));
+		EnumComposition runes = pouch ? client.getEnum(EnumID.RUNEPOUCH_RUNE) : null;
+		if (runes != null)
+		{
+			int[] types = {VarbitID.RUNE_POUCH_TYPE_1, VarbitID.RUNE_POUCH_TYPE_2, VarbitID.RUNE_POUCH_TYPE_3,
+					VarbitID.RUNE_POUCH_TYPE_4};
+			int[] counts = {VarbitID.RUNE_POUCH_QUANTITY_1, VarbitID.RUNE_POUCH_QUANTITY_2,
+					VarbitID.RUNE_POUCH_QUANTITY_3, VarbitID.RUNE_POUCH_QUANTITY_4};
+			for (int i = 0; i < (divine ? 4 : 3); i++)
+			{
+				int type = client.getVarbitValue(types[i]);
+				if (type > 0)
+					add.accept(runes.getIntValue(type), client.getVarbitValue(counts[i]));
+			}
+		}
+		if (amounts.getOrDefault(ItemID.XBOWS_BOLT_POUCH, 0) > 0)
+			for (int i = 0; i < 4; i++)
+				add.accept(GearContainers.boltId(client.getVarbitValue(GearContainers.BOLT_TYPES[i])),
+						client.getVarbitValue(GearContainers.BOLT_AMOUNTS[i]));
+	}
+
+	/** Worn-only model IDs (Max cape, Graceful, Boots of lightness) are stored as their Bank item IDs. */
+	private JsonArray wornSnapshot()
+	{
+		JsonArray result = snapshot(client.getItemContainer(InventoryID.WORN), 14);
+		for (int i = 0; i < result.size(); i++)
+			if (!result.get(i).isJsonNull())
+			{
+				JsonObject item = result.get(i).getAsJsonObject();
+				int id = item.get("id").getAsInt();
+				int canonical = itemManager.canonicalize(id);
+				if (canonical > 0 && canonical != id)
+					item.addProperty("id", canonical);
+			}
+		return result;
 	}
 
 	private static JsonArray snapshot(ItemContainer container, int size)

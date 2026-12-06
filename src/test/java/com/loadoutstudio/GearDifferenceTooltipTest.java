@@ -40,7 +40,7 @@ public class GearDifferenceTooltipTest
 				p.newDraft(setup());
 				p.acceptLiveGear(SetupCodec.blank("Live"));
 				JLabel label = (JLabel) OwnedGearPanelTest.find(p, "gearReadiness");
-				assertEquals("42 gear difference(s)", label.getText());
+				assertEquals("Worn gear: 42 differences", label.getText());
 				String text = label.getToolTipText();
 				assertTrue(text.contains("Equipment: 11"));
 				assertTrue(text.contains("Inventory: 28"));
@@ -88,7 +88,7 @@ public class GearDifferenceTooltipTest
 			p.acceptLiveGear(SetupCodec.blank("Live"));
 			OwnedGearPanelTest.click(p, "quickCompareGear");
 			JLabel label = (JLabel) OwnedGearPanelTest.find(p, "gearReadiness");
-			assertEquals("Gear matches setup", label.getText());
+			assertEquals("Worn gear: matches setup", label.getText());
 			assertFalse(label.getToolTipText().contains("Inventory: 28"));
 			assertTrue(label.getToolTipText().contains("Compared"));
 			p.dispose();

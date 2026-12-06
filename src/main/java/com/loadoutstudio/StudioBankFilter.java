@@ -4,13 +4,22 @@ package com.loadoutstudio;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.IntPredicate;
 
 /** Client-thread controller. Only closes its own active tag; the gateway owns the RuneLite API calls. */
 public final class StudioBankFilter
 {
+	static final String OTHER_FILTER = "Another Bank filter is active";
+	static final String SHOWING_ALL = "Showing all items";
+	static final String PAUSED = "Loadout filter paused";
+	static final String BANK_CLOSED = "Open your Bank to apply the filter.";
+
 	interface Gateway
 	{
 		boolean bankOpen();
@@ -59,17 +68,25 @@ public final class StudioBankFilter
 	private final Gateway gateway;
 	private final String tag;
 	private JsonObject selected;
+	private String title;
 	private boolean registered;
 	private boolean waiting;
-	private boolean paused;
+	private String pauseStatus;
+	private final Map<Integer, Integer> layoutIds = new HashMap<>();
+	private JsonObject layoutIdsOwner;
 	void bankOpened()
 	{
-		paused = false;
+		pauseStatus = null;
 	}
 
 	void pause()
 	{
-		paused = true;
+		pause(SHOWING_ALL);
+	}
+
+	String pause(String status)
+	{
+		pauseStatus = status;
 		waiting = false;
 		if (tag.equals(gateway.activeTag()))
 			gateway.close();
@@ -78,6 +95,26 @@ public final class StudioBankFilter
 			gateway.unregister(tag);
 			registered = false;
 		}
+		return selected == null ? "Bank filter off." : status;
+	}
+
+	/** Logging out closes the view but keeps the selected loadout, so it returns when the Bank opens again. */
+	void suspend()
+	{
+		pauseStatus = null;
+		if (tag.equals(gateway.activeTag()))
+			gateway.close();
+		if (registered)
+		{
+			gateway.unregister(tag);
+			registered = false;
+		}
+		waiting = selected != null;
+	}
+
+	String bankClosed()
+	{
+		return selected == null ? "Bank filter off." : BANK_CLOSED;
 	}
 
 	public boolean waiting()
@@ -87,9 +124,24 @@ public final class StudioBankFilter
 
 	int layoutItemId(int actual)
 	{
-		int id = gateway.canonicalize(actual);
 		if (selected == null)
-			return id;
+			return gateway.canonicalize(actual);
+		if (layoutIdsOwner != selected)
+		{
+			layoutIds.clear();
+			layoutIdsOwner = selected;
+		}
+		Integer known = layoutIds.get(actual);
+		if (known != null)
+			return known;
+		int resolved = resolveLayoutItemId(actual);
+		layoutIds.put(actual, resolved);
+		return resolved;
+	}
+
+	private int resolveLayoutItemId(int actual)
+	{
+		int id = gateway.canonicalize(actual);
 		for (JsonElement item : BankLayouts.items(selected))
 			if (SetupCodec.id(item) > 0 && gateway.canonicalize(SetupCodec.id(item)) == id)
 				return id;
@@ -134,10 +186,26 @@ public final class StudioBankFilter
 			return null;
 		// Missing items must remain available as placeholders after a manual move.
 		for (int id : allowed)
-			if (id > 0 && !layout.contains(new com.google.gson.JsonPrimitive(id)))
+			if (id > 0 && !layout.contains(new JsonPrimitive(id)))
 				layout.add(id);
-		selected.add("layout", layout.deepCopy());
-		return layout;
+		JsonArray portableLayout = new JsonArray();
+		for (JsonElement cell : layout)
+		{
+			int id = cell.getAsInt();
+			int original = id;
+			for (JsonElement item : BankLayouts.items(selected))
+				if (SetupCodec.id(item) > 0 && gateway.canonicalize(SetupCodec.id(item)) == id)
+				{
+					original = SetupCodec.id(item);
+					break;
+				}
+			portableLayout.add(original);
+		}
+		for (JsonElement item : BankLayouts.items(selected))
+			if (SetupCodec.id(item) > 0 && !portableLayout.contains(new JsonPrimitive(SetupCodec.id(item))))
+				portableLayout.add(SetupCodec.id(item));
+		selected.add("layout", portableLayout.deepCopy());
+		return portableLayout;
 	}
 
 	StudioBankFilter(Gateway gateway, String tag)
@@ -153,9 +221,9 @@ public final class StudioBankFilter
 
 	public String select(JsonObject portable, boolean explicit)
 	{
-		boolean wasPaused = paused;
+		String previousPause = pauseStatus;
 		clear();
-		paused = wasPaused && !explicit;
+		pauseStatus = explicit ? null : previousPause;
 		if (portable == null || !SetupCodec.setup(portable).has("fb")
 				|| !SetupCodec.setup(portable).get("fb").getAsBoolean())
 			return "Bank filter off.";
@@ -166,6 +234,7 @@ public final class StudioBankFilter
 			return "No resolved items yet. Choose an item to start Bank filtering.";
 		selected = portable.deepCopy();
 		selected.add("layout", BankLayouts.generate(selected, BankLayouts.Mode.CUSTOM, false));
+		title = "Loadout: " + SetupCodec.name(selected).replaceAll("<[^>]*>", "");
 		return apply(explicit);
 	}
 
@@ -179,13 +248,13 @@ public final class StudioBankFilter
 		if (selected == null)
 			return "Bank filter off.";
 		if (explicit)
-			paused = false;
-		if (paused)
-			return "Showing your Bank. Use Show worn items > Loadout Studio > Return to loadout, or reopen the Bank.";
+			pauseStatus = null;
+		if (pauseStatus != null)
+			return pauseStatus;
 		if (!gateway.bankOpen())
 		{
 			waiting = true;
-			return "Bank filter ready. Open your Bank to apply it.";
+			return BANK_CLOSED;
 		}
 		String competing = gateway.competingTag();
 		if (!explicit && gateway.respectOtherFilters() && competing != null && !competing.isEmpty()
@@ -198,7 +267,7 @@ public final class StudioBankFilter
 			}
 			gateway.pauseOwnedView();
 			waiting = true;
-			return "Another Bank filter is active. Use Show worn items > Loadout Studio > Filter Bank to switch.";
+			return OTHER_FILTER + ". Choose Return to loadout to switch.";
 		}
 		Set<Integer> exact = new HashSet<>(), fuzzy = new HashSet<>();
 		for (JsonElement e : BankLayouts.items(selected))
@@ -226,7 +295,7 @@ public final class StudioBankFilter
 			throw new IllegalArgumentException(
 					"This Bank layout exceeds the current Bank display capacity. Select Preset or Zigzag to rebuild it.");
 		int[] layout = new int[last + 1];
-		java.util.Arrays.fill(layout, -1);
+		Arrays.fill(layout, -1);
 		for (int i = 0; i <= last; i++)
 			if (source.get(i).getAsInt() > 0 && matches.test(source.get(i).getAsInt()))
 				layout[i] = gateway.canonicalize(source.get(i).getAsInt());
@@ -244,13 +313,13 @@ public final class StudioBankFilter
 	public void refreshTitle()
 	{
 		if (selected != null && gateway.bankOpen() && tag.equals(gateway.activeTag()))
-			gateway.title("Loadout: " + SetupCodec.name(selected).replaceAll("<[^>]*>", ""));
+			gateway.title(title);
 	}
 
 	public void clear()
 	{
 		selected = null;
-		paused = false;
+		pauseStatus = null;
 		waiting = false;
 		try
 		{

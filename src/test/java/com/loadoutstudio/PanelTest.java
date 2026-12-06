@@ -5,6 +5,7 @@ import static org.junit.Assert.*;
 import com.google.gson.JsonObject;
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.util.Collections;
@@ -12,6 +13,7 @@ import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import javax.imageio.ImageIO;
+import javax.swing.JButton;
 import javax.swing.JTabbedPane;
 import javax.swing.SwingUtilities;
 import net.runelite.http.api.RuneLiteAPI;
@@ -91,15 +93,15 @@ public class PanelTest
 				layout((Container) child);
 	}
 
-	private static javax.swing.JButton findButton(Container c, String name)
+	private static JButton findButton(Container c, String name)
 	{
 		for (Component child : c.getComponents())
 		{
-			if (child instanceof javax.swing.JButton && name.equals(((javax.swing.JButton) child).getText()))
-				return (javax.swing.JButton) child;
+			if (child instanceof JButton && name.equals(((JButton) child).getText()))
+				return (JButton) child;
 			if (child instanceof Container)
 			{
-				javax.swing.JButton found = findButton((Container) child, name);
+				JButton found = findButton((Container) child, name);
 				if (found != null)
 					return found;
 			}
@@ -122,9 +124,9 @@ public class PanelTest
 			entry.zigzagBottomToTop = true;
 			panel.open(entry);
 			assertEquals(p.get("layout"), host.selectedBankSetup.get("layout"));
-			((javax.swing.JButton) OwnedGearPanelTest.find(panel, "setupToggle:filter")).doClick();
+			((JButton) OwnedGearPanelTest.find(panel, "setupToggle:filter")).doClick();
 			assertFalse(SetupCodec.setup(host.selectedBankSetup).get("fb").getAsBoolean());
-			((javax.swing.JButton) OwnedGearPanelTest.find(panel, "setupToggle:filter")).doClick();
+			((JButton) OwnedGearPanelTest.find(panel, "setupToggle:filter")).doClick();
 			assertTrue(SetupCodec.setup(host.selectedBankSetup).get("fb").getAsBoolean());
 			findButton(panel, "Save").doClick();
 			SetupLibrary saved = SetupLibrary.read(host.saved, RuneLiteAPI.GSON);
@@ -161,7 +163,7 @@ public class PanelTest
 					layout(panel);
 					layout(panel);
 					BufferedImage image = new BufferedImage(260, 950, BufferedImage.TYPE_INT_RGB);
-					java.awt.Graphics2D graphics = image.createGraphics();
+					Graphics2D graphics = image.createGraphics();
 					panel.printAll(graphics);
 					graphics.dispose();
 					File dir = new File("build/previews");

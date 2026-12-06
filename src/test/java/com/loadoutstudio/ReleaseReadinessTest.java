@@ -161,8 +161,7 @@ public class ReleaseReadinessTest
 			unresolved.addProperty("label", "Missing fixture");
 			SetupCodec.setup(draft).getAsJsonArray("inv").set(0, unresolved);
 			p.newDraft(draft);
-			click(p, "nav:Export");
-			click(p, "Show code");
+			click(p, "setupExport");
 			JTextArea error = (JTextArea) OwnedGearPanelTest.find(p, "exportFeedback");
 			assertTrue(error.isVisible());
 			assertTrue(error.getText().contains("Resolve"));
@@ -228,7 +227,7 @@ public class ReleaseReadinessTest
 			SetupCodec.setup(source).getAsJsonArray("inv").set(0, SetupCodec.item(1, 1));
 			SetupCodec.rebuildLayout(source);
 			panel.open(new SetupLibrary.Entry(source));
-			click(panel, "+ My gear alternatives");
+			click(panel, "disclosure:My gear alternatives");
 			click(panel, "Check my Bank");
 			((JComboBox<?>) OwnedGearPanelTest.find(panel, "ownedChoice:eq:4")).setSelectedIndex(1);
 			((JComboBox<?>) OwnedGearPanelTest.find(panel, "ownedChoice:inv:0")).setSelectedIndex(1);

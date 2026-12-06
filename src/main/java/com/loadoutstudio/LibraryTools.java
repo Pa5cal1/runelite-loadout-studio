@@ -83,19 +83,27 @@ final class LibraryTools
 		return result;
 	}
 
+	static void requireCapacity(SetupLibrary target, int setups, int sections)
+	{
+		int freeSetups = SetupLibrary.MAX_SETUPS - target.setups.size();
+		if (setups > freeSetups)
+			throw new IllegalArgumentException("This import needs " + setups + " Library spaces, but " + freeSetups
+					+ " are free. Select fewer setups or delete archived setups first.");
+		int freeSections = SetupLibrary.MAX_SECTIONS - target.sections.size();
+		if (sections > freeSections)
+			throw new IllegalArgumentException("This import adds " + sections + " sections, but " + freeSections
+					+ " more fit. Remove empty sections first.");
+	}
+
 	static void merge(SetupLibrary target, SetupLibrary incoming, Gson gson)
 	{
 		incoming.validate();
+		requireCapacity(target, incoming.setups.size(), incoming.sections.size());
 		Map<String, String> mapping = new HashMap<>();
 		for (SetupLibrary.Section section : incoming.sections)
 		{
-			SetupLibrary.Section same = target.sections.stream().filter(e -> e.name.equals(section.name)).findFirst()
-					.orElse(null);
-			if (same == null)
-			{
-				same = new SetupLibrary.Section(section.name);
-				target.sections.add(same);
-			}
+			SetupLibrary.Section same = new SetupLibrary.Section(section.name);
+			target.sections.add(same);
 			mapping.put(section.id, same.id);
 		}
 		for (SetupLibrary.Entry e : incoming.setups)
@@ -104,6 +112,7 @@ final class LibraryTools
 			copy.id = UUID.randomUUID().toString();
 			copy.section = mapping.get(e.section);
 			copy.lastOpened = 0;
+			copy.archived = false;
 			SetupCodec.setup(copy.portable).addProperty("name", target.uniqueName(SetupCodec.name(copy.portable)));
 			target.setups.add(copy);
 		}

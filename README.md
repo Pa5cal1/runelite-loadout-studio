@@ -4,7 +4,7 @@
 
 Create, capture and organise gear loadouts for Old School RuneScape. Find Wiki presets, adapt them to your owned gear and keep your setups in a character-specific library.
 
-**Version: 0.9.1-rc.18.** Available in the RuneLite Plugin Hub.
+Install **Loadout Studio** from the [RuneLite Plugin Hub](https://runelite.net/plugin-hub/show/loadout-studio).
 
 Loadout Studio works independently of Inventory Setups and the standalone Bank Tag Layouts plugin. Built-in Bank Tags is optional. No Docker installation is required.
 
@@ -16,7 +16,7 @@ Offline renders of the actual sidebar using RuneLite's neutral gray palette with
 
 [Library](docs/screenshots/library.png) · [Builder](docs/screenshots/builder.png) · [Equipment and Notes](docs/screenshots/builder-details.png) · [Owned alternatives](docs/screenshots/alternatives.png) · [Wiki choices](docs/screenshots/wiki.png) · [Export](docs/screenshots/export.png) · [Compressed export](docs/screenshots/export-compressed.png) · [Diagnostics](docs/screenshots/diagnostics.png)
 
-The gear-difference tooltip uses a compact count per container; individual slots keep their detailed explanations. [Tooltip preview](docs/screenshots/gear-differences-tooltip.png).
+The gear-difference tooltip uses a compact count per container; individual slots keep their detailed explanations and last observed item locations. [Item tooltip preview](docs/screenshots/gear-differences-tooltip.png).
 
 Settings previews below are generated from the current configuration definitions and default values using RuneLite styling. They are documentation previews, not captures of a running native configuration window.
 
@@ -27,7 +27,7 @@ Settings previews below are generated from the current configuration definitions
 
 ## Getting started
 
-In RuneLite, open **Plugin Hub**, search for **Loadout Studio**, and click **Install**. Click the Combat Tutor sword icon in the sidebar to open the plugin.
+Enable **Loadout Studio** in RuneLite and click the Combat Tutor sword icon in the sidebar.
 
 ![Sidebar icon](src/main/resources/com/loadoutstudio/combat-tutor.png)
 
@@ -35,6 +35,19 @@ In RuneLite, open **Plugin Hub**, search for **Loadout Studio**, and click **Ins
 2. **Builder:** name the setup and edit its items. Click **Save** to add a new draft to your library.
 3. Saved setups open immediately. Subsequent changes autosave after a short pause; **Save** also saves immediately. **Setup details → Save copy** keeps a separate version.
 4. Open the Bank and enable the setup's filter to gear up using the game's normal controls.
+
+## DPS calculator
+
+![DPS estimate with example equipment and boosts](docs/screenshots/dps.png)
+
+[Boosts and automatic recalculation (GIF)](docs/screenshots/dps-boosts.gif) · [Compact setup comparison](docs/screenshots/dps-comparison.png) · [Choose individual imports](docs/screenshots/import-selection.png). These previews use the development build and example data; they are not gameplay recordings.
+
+
+Open a setup in Builder, then choose **DPS**, or right-click an NPC and choose **DPS** to start with worn gear and base levels. You can switch the calculator to a saved setup from Library. Search the local NPC presets or enter a target's stats manually. Choose the attack type, stance and prayer. Enter base levels and select a potion or **Use my pre-pot preset**. Configure the preset under **Loadout Studio → DPS**. The estimate and maximum damage per attack appear in Builder when using Builder equipment. Select an owned equipment alternative to preview its DPS difference under the same scenario. Recalculate weapon, ammo and ranged cape swaps using the modified setup.
+
+Ranged estimates support explicitly selected quiver ammo, loaded darts for a toxic blowpipe, and ruby or diamond enchanted bolts. Ruby bolt estimates use the entered current target HP and assume the player has enough HP to trigger the effect. Fang and charged Scythe estimates use the selected Tombs of Amascut context and target size respectively. Void Knight sets are included: melee, ranged and magic void, elite void and the locked and ornament versions (broken pieces do not count). Tridents, the Sanguinesti staff, Tumeken's shadow, the Accursed and Thammaron's sceptres, the Warped sceptre, the Eye of Ayak and salamanders use their built-in spell; for an autocast spell, enter its base spell hit. The Eclipse atlatl uses your Strength level. Other set and weapon effects, elemental weaknesses and encounter phases are not modelled and can affect actual damage.
+
+The target search covers every attackable NPC version on the OSRS Wiki (about 3,200), including ordinary monsters such as cows and chickens. Their defence levels and bonuses are bundled with the plugin, so no Wiki request is made. Search by name or NPC ID. A few bosses have local portraits. NPC statistics come from the [OSRS Wiki](https://oldschool.runescape.wiki) under CC BY-NC-SA 3.0; see `dps-npcs-SOURCE.txt`. Under **Loadout Studio → DPS → Default Magic boost**, select the Magic potion, Imbued heart or Saturated heart you normally use. **Pre-pot: Magic boost** sets the boost for the pre-pot preset. When both apply, the calculator uses the stronger boost.
 
 ## Your setup library
 
@@ -55,7 +68,11 @@ Builder shows Inventory, Rune Pouch, Equipment, Spellbook, Quiver, Additional fi
 
 Click a question-mark slot or right-click **Update Slot from Search** to type in RuneLite's native chatbox item search. Right-click a slot to update from current gear, change its quantity or matching rule, or remove it. Hold Shift while right-clicking for supported **Update ALL slots** actions; review the replacement before applying it across setups.
 
-**Find items** searches the local item catalogue. Drag an item into the desired slot or move/swap items between slots. Equipment, Pouch and Quiver slots check compatible item types. These actions edit the plan; they do not move your actual gear.
+**Find items** searches the local item catalogue. Press Enter on a result to add it to the first empty Inventory slot, or drag an item into the desired slot. Equipment, Pouch and Quiver slots check compatible item types. These actions edit the plan; they do not move your actual gear.
+
+Hover over a differing item in Builder to see where it was found in your carried gear, pouches or last observed Bank stock. Open the Bank once to populate that information. Right-click an item for **Item sources on OSRS Wiki**, or mark it required to protect it from automatic and suggested alternatives.
+
+Click a missing Equipment or Inventory item for its owned alternatives. Use one immediately, pin it to the top of that slot's suggestions, or exclude it from that setup. Right-click the slot to reset its alternative preferences.
 
 ### Quantities and matching
 
@@ -73,7 +90,7 @@ The setup toolbar controls Bank filtering, unordered missing-item comparison, hi
 ## Finding Wiki setups
 
 1. Open **Wiki**, enter an activity and press **Search Wiki** or Enter.
-2. Select a result. A Strategies subpage is preferred when present; otherwise the main page is used. Technical pages are filtered out where recognised.
+2. Select a result. Press Enter on the selected result to open it immediately. A Strategies subpage is preferred when present, with the main page as a fallback. Technical pages are filtered out where recognised.
 3. Choose one of the available setups. Source labels such as Melee, Magic and Ranged (crossbow) are retained.
 4. Review items, quantities, Spellbook and source conditions, then save your own copy.
 
@@ -85,7 +102,7 @@ Typing alone uses local cached suggestions. It does not send live autocomplete r
 
 Pages are cached automatically and reused after restart. The default freshness interval is seven days. An expired source refreshes only when you open it; **Refresh Wiki** explicitly requests an update. Cached data remains available when an update fails.
 
-Starting the client, opening the sidebar, opening saved setups and typing do not trigger Wiki requests. Explicit searches and source selections can send search text and requested page titles to the OSRS Wiki, which also receives your IP address. Gear and saved setups are not uploaded. Item images and item lookup do not use the Wiki.
+Starting the client, opening the sidebar, opening saved setups and typing do not trigger Wiki requests. Explicit searches and source selections can send search text and requested page titles to the OSRS Wiki, which also receives your IP address. Item images and item lookup do not use the Wiki.
 
 Requests are queued with one in flight, at least two seconds between starts, a ten-start rolling-minute limit, bounded pending work and server-error backoff. These limits apply per client. See the [Wiki request policy](docs/wiki-network-policy.md).
 
@@ -103,10 +120,10 @@ Automatic local discovery, list length, expansion and stock checking can be conf
 
 With the Bank open, right-click **Show worn items**:
 
-- **Loadout setups:** opens one of the available saved-setup shortcuts.
+- **Loadout setups:** open a saved setup directly from its Library section or **Unfiled**.
 - **Loadout:** contains Preset, Zigzag top/bottom first, Filter Bank, Clear filter, Show bank and Return to loadout.
 
-These are sibling menus. **Show bank** lets you browse your normal Bank temporarily; **Return to loadout** restores the selected setup. The saved filter preference controls returning when the Bank is reopened.
+The main menu also offers **Show bank** while the loadout filter is active, or **Return to loadout** when it is paused or off. The saved filter preference controls what happens when the Bank is reopened.
 
 **Preset** places Equipment on the left and Inventory on the right, with Pouch runes below Equipment. **Zigzag** alternates between rows. Imported/custom layouts retain their recorded positions. Dragging in the active layout edits positions and switches to Custom; changes autosave for saved setups.
 
@@ -122,9 +139,25 @@ Differences update from local gear/container changes. **Compare** requests a fre
 
 Ammo quantity handling and replacement-stock checking are general plugin settings. Rune Pouch comparison respects actual capacity independently of planned amounts. Matching groups can differ in other plugins.
 
+In the **DPS** tab, choose a target preset or a saved setup to update the result when the required inputs are filled in. After manually editing input fields, use **Calculate**. Right-click a supported NPC and choose **DPS** to start with your worn equipment.
+
+Right-click a setup in Library and choose **Compare with another setup** to review changed slots. After you calculate DPS, compatible setups also show their DPS difference against the same NPC with the same assumptions.
+
+Calculate DPS from Builder gear, then choose **Suggest owned gear** to make a separate draft using the observed stock. The suggestion ranks supported replacements for missing equipment in the selected style and fills supported missing supplies. It preserves required slots and uses the current weapon and compatible ranged equipment.
+
+The result shows estimated DPS, max hit, accuracy, average damage per attack and attack speed. When target HP is known, it also shows estimated time to kill and combat-only kills per hour. Enable **On Slayer task** for the selected target to include applicable Slayer headgear bonuses.
+
+Enable **Settings → DPS infobox → Show DPS infobox** to keep the latest valid estimate visible outside the Bank. Choose optional rows for max hit, accuracy, attack speed, estimated TTK or estimated KPH. **Mini layout** fits Actual / Setup DPS and the available pet icon on one line. Hover over the infobox for all available details. The tooltip includes **vs worn** when a comparison with the gear worn at calculation time is available.
+
+Right-click a supported NPC and choose **DPS** before your first hit to start a measurement. **Actual DPS** updates during the fight using your visible hits and elapsed game ticks. Its colour shows how it compares with **Setup DPS**, the latest estimate for your worn gear against that NPC. Switching the calculator to a saved setup or the Builder does not change Setup DPS. The box keeps the last reading on death. A very short fight or an NPC that despawns before death may leave only the estimate.
+
 ## Importing, exporting and backups
 
 Use **Library → Import** to paste Inventory Setups JSON, native Bank Tag text, legacy Bank Tag Layouts text or Loadout Studio JSON. **From installed plugins** reads supported data from the current RuneLite profile and saves independent copies; originals remain unchanged.
+
+Select the setups you want and use **Save copies** to add them directly. Right-click a saved Library setup and choose **Copy as Inventory Setups JSON** for a quick export.
+
+Expand **Skipped setups** after reading installed plugins to see which setups could not be copied and why.
 
 Open **Export** and select:
 
@@ -134,6 +167,9 @@ Open **Export** and select:
 | Bank Tag (RuneLite) | Bank's + tab → Import tag tab |
 | Bank Tag Layouts | That plugin's compatible legacy import action |
 | Loadout Studio JSON | Full-fidelity sharing and re-import in Loadout Studio |
+| Bank Tag (OSRS Mobile) | Official mobile or desktop client → Bank Tag menu → Import |
+
+For mobile, use **Copy code** and paste the code into Discord or another app you can open on your phone. Copy it there, then choose **Import** from a Bank Tag's menu in OSRS. Set the tag name and icon in-game. Potions must be in the regular Bank to appear in an official Bank Tag.
 
 **Bank Tags cannot retain worn-slot assignments, quantities, Spellbook or Notes.** Rune types can be included as Bank items, but their Pouch assignment/amounts are lost. Importing a tag puts items into Inventory, with overflow in Additional filtered items. Review conversion warnings and fill in missing details.
 
@@ -151,26 +187,8 @@ Report bugs or suggestions through [GitHub issues](https://github.com/Pa5cal1/ru
 
 If you would like to support development, [buy me a coffee](https://buymeacoffee.com/pascalvdbe9). Donations are optional and unlock no features.
 
-## Development and validation
-
-Use JDK 11. From the repository root:
-
-```powershell
-.\gradlew.bat test jar shadowJar --no-daemon
-.\scripts\Launch-Test.bat
-```
-
-On Linux/macOS: `sh gradlew test jar shadowJar --no-daemon`.
-
-The regular JAR contains the plugin; the `*-all.jar` is the separate development client. For Jagex Accounts, follow RuneLite's [development-client login instructions](https://github.com/runelite/runelite/wiki/Using-Jagex-Accounts). The Hub uses the standard build; development/test launcher code is not part of its production plugin.
-
-- [Current release evidence and remaining limits](docs/release-readiness.md)
-- [Manual test scenarios and acceptance record](docs/local-acceptance.md)
-- [Item identity compatibility](docs/item-id-compatibility.md)
-- [Detailed validation history](docs/VALIDATION.md)
-- [Plugin Hub submission](docs/plugin-hub/README.md)
-- [Asset and license credits](docs/ASSETS.md)
-
 ## Latest changes
 
-**0.9.1-rc.18:** drag a Library setup onto another setup to move it to that setup's section. Includes the earlier native Bank/potion interactions, autosave, exact/Fuzzy matching, supported cosmetic/max-cape variants, compact Wiki Notes and cache controls. The user confirmed the final section-drop gesture and food/potion withdrawal flows in the test client. See the validation history for earlier candidate changes.
+**0.10.0:** adds local DPS estimates and optional Actual DPS display, compact setup comparison, individual import selection, clearer item tooltips and improved Bank-filter handover. Fixes Notes editing, draft recovery, item variants and Wiki conversion. See the [changelog](CHANGELOG.md).
+
+[Contributing and development](CONTRIBUTING.md) · [Asset and license credits](docs/ASSETS.md)

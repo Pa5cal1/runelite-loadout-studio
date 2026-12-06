@@ -32,6 +32,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 package com.loadoutstudio;
 import com.google.gson.*;
 import net.runelite.api.Client;
+import net.runelite.api.gameval.DBTableID;
 import net.runelite.api.gameval.ItemID;
 import net.runelite.api.gameval.VarPlayerID;
 import net.runelite.api.gameval.VarbitID;
@@ -134,24 +135,44 @@ final class GearContainers
 			setup.addProperty("ao", option);
 	}
 
+	static boolean isDizanasQuiver(String name)
+	{
+		String lower = name.toLowerCase(java.util.Locale.ROOT);
+		return lower.contains("dizana") && (lower.contains("quiver") || lower.contains("max cape"));
+	}
+
 	static String attackOption(Client client)
 	{
-		int mode = client.getVarpValue(VarPlayerID.COM_MODE),
-				category = client.getVarbitValue(VarbitID.COMBAT_WEAPON_CATEGORY);
+		int mode = client.getVarpValue(VarPlayerID.COM_MODE);
 		if (mode == 4)
 			return client.getVarbitValue(VarbitID.AUTOCAST_DEFMODE) == 1 ? "D. Cast" : "Cast";
-		// Cache DBTable 78 maps weapon categories to combat modes; no gameval constant exists.
+		return combatModeField(client, mode, 1);
+	}
+
+	static DpsAttackMode dpsAttackMode(Client client)
+	{
+		int mode = client.getVarpValue(VarPlayerID.COM_MODE);
+		if (mode == 4)
+			return new DpsAttackMode(CombatEstimate.Style.MAGIC, CombatEstimate.Stance.CAST, null);
+		return DpsAttackMode.fromTooltip(combatModeField(client, mode, 2));
+	}
+
+	private static String combatModeField(Client client, int mode, int field)
+	{
+		int category = client.getVarbitValue(VarbitID.COMBAT_WEAPON_CATEGORY);
+		// This cache table maps weapon categories to their combat-mode buttons.
 		try
 		{
-			for (int row : client.getDBTableRows(78))
+			for (int row : client.getDBTableRows(DBTableID.CombatInterfaceWeaponCategory.ID))
 			{
-				Object[] kind = client.getDBTableField(row, 0, 0);
+				Object[] kind = client.getDBTableField(row, DBTableID.CombatInterfaceWeaponCategory.COL_ID, 0);
 				if (kind.length == 0 || !kind[0].equals(category))
 					continue;
-				Object[] modes = client.getDBTableField(row, 1, 0), names = client.getDBTableField(row, 1, 1);
-				for (int i = 0; i < Math.min(modes.length, names.length); i++)
+				Object[] modes = client.getDBTableField(row, DBTableID.CombatInterfaceWeaponCategory.COL_BUTTON, 0),
+						values = client.getDBTableField(row, DBTableID.CombatInterfaceWeaponCategory.COL_BUTTON, field);
+				for (int i = 0; i < Math.min(modes.length, values.length); i++)
 					if (modes[i].equals(mode))
-						return String.valueOf(names[i]);
+						return String.valueOf(values[i]);
 			}
 		}
 		catch (RuntimeException ex)

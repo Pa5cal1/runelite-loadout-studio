@@ -6,17 +6,33 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Reads concrete Wiki templates and their locally scoped, source-ordered recommendations. */
 public final class WikiParser
 {
+	static final String IMPLICIT_QUANTITY = "wikiImplicitQ";
+	private static final Pattern HIDDEN = Pattern.compile("(?is)<!--.*?(?:-->|\\z)|<ref\\b[^>]*/>"
+			+ "|<ref\\b[^>]*>.*?</ref\\s*>|<nowiki\\s*/>|<nowiki\\s*>.*?(?:</nowiki\\s*>|\\z)"
+			+ "|<pre\\b[^>]*>.*?(?:</pre\\s*>|\\z)");
+	private static final Pattern HEADING = Pattern.compile("(?m)^={2,5}\\s*(.*?)\\s*={2,5}\\s*$");
+	private static final Pattern TABBER = Pattern.compile("(?m)<tabber|</tabber>|^([^\\r\\n|{}<>=]{1,100})=\\s*$");
+	private static final Pattern COMBINATION = Pattern.compile("\\s\\+\\s");
+	private static final String EMPTY = "(?i)\\s*(?:none|empty|n/a|-)?\\s*";
+	private static final String ATTRIBUTE = "(?is)(?:class|style|rowspan|colspan|align|width)\\s*=.*";
+	private static final int MAX_PRESETS = 100;
+
 	static final class Node
 	{
 		String kind;
@@ -24,6 +40,96 @@ public final class WikiParser
 		int start;
 		int end;
 	}
+
+	private static final class Cell
+	{
+		String text;
+		final boolean header;
+
+		Cell(String text, boolean header)
+		{
+			this.text = text;
+			this.header = header;
+		}
+	}
+
+	/** Positions of section headings and tabber labels, computed once per page. */
+	private static final class Page
+	{
+		private final List<Integer> headingAt = new ArrayList<>();
+		private final List<String> headings = new ArrayList<>();
+		private final List<Integer> tabAt = new ArrayList<>();
+		private final List<String> tabs = new ArrayList<>();
+
+		Page(String text)
+		{
+			Matcher heading = HEADING.matcher(text);
+			while (heading.find())
+			{
+				headingAt.add(heading.start());
+				headings.add(plain(heading.group(1)));
+			}
+			Matcher tabber = TABBER.matcher(text);
+			boolean inside = false;
+			while (tabber.find())
+			{
+				String token = tabber.group();
+				if (token.startsWith("<"))
+				{
+					inside = !token.startsWith("</");
+					tabAt.add(tabber.start());
+					tabs.add("");
+				}
+				else if (inside)
+				{
+					tabAt.add(tabber.start());
+					tabs.add(plain(tabber.group(1)));
+				}
+			}
+		}
+
+		private static int last(List<Integer> positions, int offset)
+		{
+			int index = Collections.binarySearch(positions, offset);
+			return index >= 0 ? index : -index - 2;
+		}
+
+		String tabber(int offset)
+		{
+			int index = last(tabAt, offset);
+			return index < 0 ? "" : tabs.get(index);
+		}
+
+		String heading(int offset)
+		{
+			int index = last(headingAt, offset - 1);
+			return index < 0 ? "" : headings.get(index);
+		}
+	}
+
+	private static boolean lineStart(String text, int index)
+	{
+		for (int i = index - 1; i >= 0; i--)
+		{
+			char c = text.charAt(i);
+			if (c == '\n')
+				return true;
+			if (c != ' ' && c != '\t')
+				return false;
+		}
+		return true;
+	}
+
+	private static boolean tableOpen(String text, int index)
+	{
+		return text.startsWith("{|", index) && lineStart(text, index);
+	}
+
+	private static boolean tableClose(String text, int index)
+	{
+		return text.startsWith("|}", index) && !text.startsWith("|}}", index) && lineStart(text, index);
+	}
+
 	public static List<String> split(String text, String delimiter)
 	{
 		List<String> result = new ArrayList<>();
@@ -37,7 +143,7 @@ public final class WikiParser
 			}
 			else if (text.startsWith("}}", i))
 			{
-				braces--;
+				braces = Math.max(0, braces - 1);
 				i++;
 			}
 			else if (text.startsWith("[[", i))
@@ -47,17 +153,17 @@ public final class WikiParser
 			}
 			else if (text.startsWith("]]", i))
 			{
-				links--;
+				links = Math.max(0, links - 1);
 				i++;
 			}
-			else if (text.startsWith("{|", i))
+			else if (tableOpen(text, i))
 			{
 				tables++;
 				i++;
 			}
-			else if (text.startsWith("|}", i))
+			else if (tableClose(text, i))
 			{
-				tables--;
+				tables = Math.max(0, tables - 1);
 				i++;
 			}
 			else if (braces == 0 && links == 0 && tables == 0 && text.startsWith(delimiter, i))
@@ -69,6 +175,70 @@ public final class WikiParser
 		}
 		result.add(text.substring(start));
 		return result;
+	}
+
+	/** Replaces comments, references, nowiki and pre blocks with spaces so offsets stay valid. */
+	static String mask(String text)
+	{
+		Matcher hidden = HIDDEN.matcher(text);
+		if (!hidden.find())
+			return text;
+		char[] chars = text.toCharArray();
+		boolean more = true;
+		while (more)
+		{
+			blank(chars, hidden.start(), hidden.end());
+			more = hidden.find();
+		}
+		return new String(chars);
+	}
+
+	private static void blank(char[] chars, int start, int end)
+	{
+		for (int i = start; i < end; i++)
+			if (chars[i] != '\n' && chars[i] != '\r')
+				chars[i] = ' ';
+	}
+
+	private static String maskTemplates(String text, List<Node> nodes, Predicate<Node> masked)
+	{
+		char[] chars = null;
+		for (Node node : nodes)
+			if (masked.test(node))
+			{
+				if (chars == null)
+					chars = text.toCharArray();
+				blank(chars, node.start, node.end);
+			}
+		return chars == null ? text : new String(chars);
+	}
+
+	private static boolean isNote(Node node)
+	{
+		return node.kind.matches("(?:efn|refn)(?:[ -].*)?|r|cn|citation needed");
+	}
+
+	private static boolean insideNote(Node node, List<Node> nested)
+	{
+		for (Node parent : nested)
+			if (parent != node && parent.start < node.start && parent.end >= node.end && isNote(parent))
+				return true;
+		return false;
+	}
+
+	private static final Pattern LINK =
+			Pattern.compile("\\[\\[([^\\]|#]*)(#[^\\]|]*)?(?:\\|[^\\]]*)?]]");
+
+	private static String linkTargets(String text)
+	{
+		String withoutFiles = text.replaceAll("(?i)\\[\\[(?:File|Image):[^\\]]*]]", "");
+		return LINK.matcher(withoutFiles).replaceAll(match ->
+		{
+			String target = match.group(1) + (match.group(2) == null ? "" : match.group(2));
+			String alias = ItemCatalogue.normalize(target);
+			return Matcher.quoteReplacement(
+					match.group(2) != null && alias.indexOf('#') < 0 ? alias : match.group(1));
+		});
 	}
 
 	static List<Node> nodes(String text)
@@ -106,13 +276,13 @@ public final class WikiParser
 				i++;
 			}
 		}
-		result.sort(java.util.Comparator.comparingInt(n -> n.start));
+		result.sort(Comparator.comparingInt(n -> n.start));
 		return result;
 	}
 
 	public static String plain(String text)
 	{
-		return text.replaceAll("(?s)<!--.*?-->", "").replaceAll("\\[\\[([^]|]+)\\|([^]]+)]]", "$2")
+		return HIDDEN.matcher(text).replaceAll("").replaceAll("\\[\\[([^]|]+)\\|([^]]+)]]", "$2")
 				.replaceAll("\\[\\[([^]]+)]]", "$1").replaceAll("<[^>]+>", "").replace("'''", "").replace("''", "")
 				.replace("&amp;", "&").replace("&nbsp;", " ").trim();
 	}
@@ -139,25 +309,27 @@ public final class WikiParser
 		return name;
 	}
 
-	private static JsonElement item(String value, String explicit, boolean quantityRequired)
+	private static JsonElement item(String raw, String explicit, boolean quantityRequired, List<String> hints)
 	{
-		if (value == null || value.trim().isEmpty() || value.trim().matches("(?i)none|empty|n/a|-"))
+		if (raw == null || raw.matches(EMPTY))
 			return JsonNull.INSTANCE;
-		Matcher quantity = Pattern.compile("\\\\([0-9,]+)").matcher(value);
-		String q = explicit;
-		if (quantity.find())
-			q = quantity.group(1);
-		String names = value.split("\\\\", 2)[0];
-		String[] parts = names.split(";");
-		String name = itemName(parts[0]);
-		for (int i = 1; i < parts.length; i++)
-			if (!parts[i].matches("[ng]") && !parts[i].trim().isEmpty())
-			{
-				name = itemName(parts[i]);
-				break;
-			}
+		String value = raw.replace("&nbsp;", " ").replace("&amp;", "&");
+		List<String> sections = split(value, "\\");
+		List<String> parts = split(sections.get(0), ";");
+		String names = parts.get(0);
+		boolean noted = false;
+		for (String flag : parts.subList(1, parts.size()))
+			noted |= flag.trim().equalsIgnoreCase("n");
+		String q = explicit == null ? "" : explicit.trim();
+		if (sections.size() > 1)
+		{
+			List<String> quantityParts = split(sections.get(1), ";");
+			q = quantityParts.get(0).trim();
+			for (String flag : quantityParts.subList(1, quantityParts.size()))
+				noted |= flag.trim().equalsIgnoreCase("n");
+		}
 		JsonObject item = SetupCodec.item(0, 1);
-		item.addProperty("label", name);
+		item.addProperty("label", itemName(names));
 		if (names.contains(" / "))
 		{
 			JsonArray options = new JsonArray();
@@ -173,46 +345,100 @@ public final class WikiParser
 				item.addProperty("label", options.get(0).getAsString());
 			}
 		}
-		if (q != null && q.matches("[0-9,]+"))
-			item.addProperty("q", SetupCodec.parseQuantity(q));
-		else if (quantityRequired)
+		Integer quantity = quantity(q);
+		if (noted)
+		{
 			item.add("q", JsonNull.INSTANCE);
+			hints.add("Noted on the Wiki: " + item.get("label").getAsString() + (q.isEmpty() ? "" : " x" + q));
+		}
+		else if (quantity != null)
+			item.addProperty("q", quantity);
+		else if (!q.isEmpty() || quantityRequired)
+			item.add("q", JsonNull.INSTANCE);
+		else
+			item.addProperty(IMPLICIT_QUANTITY, true);
 		return item;
+	}
+
+	/** A plain positive whole number; anything else (ranges, 1k, 0, overflow) is left for review. */
+	private static Integer quantity(String text)
+	{
+		if (!text.matches("[0-9][0-9,]*"))
+			return null;
+		try
+		{
+			return SetupCodec.parseQuantity(text);
+		}
+		catch (IllegalArgumentException invalid)
+		{
+			return null;
+		}
+	}
+
+	/** Stackable items without a Wiki quantity need a reviewed amount instead of 1. */
+	static void resolvedQuantity(JsonObject item, boolean stackable)
+	{
+		if (item.has(IMPLICIT_QUANTITY) && stackable)
+			item.add("q", JsonNull.INSTANCE);
+		item.remove(IMPLICIT_QUANTITY);
+	}
+
+	/** A two-handed weapon leaves no room for a shield; the Wiki shield options move to Notes. */
+	static void clearShield(JsonObject setup, String weapon)
+	{
+		JsonArray eq = setup.getAsJsonArray("eq");
+		JsonElement shield = eq.get(5);
+		if (shield == null || shield.isJsonNull())
+			return;
+		Set<String> options = new LinkedHashSet<>();
+		JsonObject item = shield.getAsJsonObject();
+		if (item.has("label"))
+			options.add(item.get("label").getAsString());
+		if (item.has("choices") && item.get("choices").isJsonArray())
+			for (JsonElement choice : item.getAsJsonArray("choices"))
+				options.add(choice.getAsString());
+		eq.set(5, JsonNull.INSTANCE);
+		String notes = setup.has("notes") ? setup.get("notes").getAsString() : "";
+		setup.addProperty("notes", notes + (notes.isEmpty() ? "" : "\n") + "Shield left empty: " + weapon
+				+ " is two-handed. Wiki shield options: " + String.join(" / ", options));
 	}
 
 	static String itemName(String raw)
 	{
-		String value = plain(raw).replaceAll("(?s)<ref.*?</ref>", "").trim();
-		for (Node node : nodes(raw))
-			if (node.kind.equals("plink") || node.kind.equals("item") || node.kind.equals("icon")
-					|| node.kind.equals("rune"))
+		String source = mask(raw);
+		List<Node> nested = nodes(source);
+		String value = null;
+		for (Node node : nested)
+			if ((node.kind.equals("plink") || node.kind.equals("item") || node.kind.equals("icon")
+					|| node.kind.equals("rune")) && !insideNote(node, nested))
 			{
-				String first = node.fields.getOrDefault("1", "");
+				String first = node.fields.getOrDefault("1", "").trim();
 				if (!first.isBlank())
 				{
-					value = first.contains("#")
-							? node.fields.getOrDefault("pic", node.fields.getOrDefault("txt", first))
-							: first;
+					int anchor = first.indexOf('#');
+					String alias = anchor < 0 ? first : ItemCatalogue.normalize(first);
+					// A concrete picture wins; otherwise keep an anchored target that is a known alias.
+					value = anchor < 0 ? first
+							: node.fields.containsKey("pic") ? node.fields.get("pic").trim()
+							: alias.indexOf('#') < 0 ? alias : first.substring(0, anchor).trim();
 					if (node.kind.equals("rune") && !value.toLowerCase(Locale.ROOT).endsWith(" rune"))
 						value += " rune";
 					break;
 				}
 			}
+		if (value == null)
+			value = plain(linkTargets(maskTemplates(source, nested, WikiParser::isNote)));
 		value = value.replaceAll("(?i)\\s*\\((tablet|tab)\\)$", "").replaceAll("\\s*\\[.*?]", "").trim();
 		return ItemCatalogue.normalize(value);
 	}
 
-	private static String namedVariant(String raw, String text, int offset, String fallback)
+	private static String namedVariant(Page page, String raw, int offset, String fallback)
 	{
 		String label = plain(raw).trim();
 		if (label.isEmpty() || label.matches(
 				"(?i)(?:wiki preset \\d+|(?:style|class|rowspan|colspan)\\s*=.*|item|slot|equipment|inventory)"))
 		{
-			String prefix = text.substring(0, Math.max(0, Math.min(offset, text.length())));
-			Matcher headings = Pattern.compile("(?m)^={2,5}\\s*(.*?)\\s*={2,5}\\s*$").matcher(prefix);
-			String heading = "";
-			while (headings.find())
-				heading = plain(headings.group(1));
+			String heading = page.heading(offset);
 			label = heading.matches(
 					"(?i)(equipment|inventory|recommended equipment|requirements|suggested skills|strategy|strategies)")
 							? ""
@@ -221,28 +447,58 @@ public final class WikiParser
 		return label.isEmpty() ? fallback : label;
 	}
 
+	private static String label(JsonElement item)
+	{
+		return item == null || item.isJsonNull() || !item.getAsJsonObject().has("label")
+				? ""
+				: item.getAsJsonObject().get("label").getAsString();
+	}
+
+	/** Bolts go to a carried Bolt pouch; arrows and other ammo, and bolts with a worn quiver, go to the Quiver. */
+	private static boolean inBoltPouch(JsonObject setup, JsonElement ammo)
+	{
+		if (!label(ammo).matches("(?i).*\\bbolts?\\b.*"))
+			return false;
+		for (JsonElement item : setup.getAsJsonArray("inv"))
+			if (label(item).toLowerCase(Locale.ROOT).contains("bolt pouch"))
+				return true;
+		return !GearContainers.isDizanasQuiver(label(setup.getAsJsonArray("eq").get(1)));
+	}
+
 	private static JsonObject fill(String title, String variant, String source, List<Node> nodes)
 	{
 		JsonObject p = SetupCodec.blank(title.isEmpty() ? variant : title), s = SetupCodec.setup(p);
-		s.addProperty("notes", "Source: " + source + "\nPreset: " + variant + "");
+		List<String> hints = new ArrayList<>();
+		JsonElement extraAmmo = JsonNull.INSTANCE;
 		String[] keys = {"head", "cape", "neck", "weapon", "body", "shield", "", "legs", "", "hands", "feet", "",
 				"ring", "ammo"};
 		for (Node node : nodes)
 		{
 			if (node.kind.equals("inventory"))
 				for (int i = 0; i < 28; i++)
-					s.getAsJsonArray("inv").set(i, item(node.fields.get(String.valueOf(i + 1)), null, false));
+					s.getAsJsonArray("inv").set(i, item(node.fields.get(String.valueOf(i + 1)), null, false, hints));
 			else if (node.kind.equals("equipment"))
 			{
 				for (int i = 0; i < 14; i++)
 					if (!keys[i].isEmpty())
-						s.getAsJsonArray("eq").set(i,
-								item(equipmentField(node, keys[i]), node.fields.get(keys[i] + "quantity"), i == 13));
-				s.getAsJsonArray("qv").set(0, item(node.fields.get("ammo2"), node.fields.get("ammo2quantity"), true));
+						s.getAsJsonArray("eq").set(i, item(equipmentField(node, keys[i]),
+								node.fields.get(keys[i] + "quantity"), i == 13, hints));
+				extraAmmo = item(node.fields.get("ammo2"), node.fields.get("ammo2quantity"), true, hints);
 			}
 			else if (node.kind.equals("rune pouch"))
 				for (int i = 0; i < 4; i++)
-					s.getAsJsonArray("rp").set(i, item(node.fields.get(String.valueOf(i + 1)), null, true));
+					s.getAsJsonArray("rp").set(i, item(node.fields.get(String.valueOf(i + 1)), null, true, hints));
+		}
+		if (!extraAmmo.isJsonNull())
+		{
+			if (inBoltPouch(s, extraAmmo))
+			{
+				JsonArray pouch = SetupCodec.empty(4);
+				pouch.set(0, extraAmmo);
+				s.add("bp", pouch);
+			}
+			else
+				s.getAsJsonArray("qv").set(0, extraAmmo);
 		}
 		// Concrete loadouts retain their selected gear and Inventory. The adjacent table
 		// supplies alternatives, never a separate variant's or a global same-slot list.
@@ -261,8 +517,14 @@ public final class WikiParser
 						s.getAsJsonArray("eq").set(i, row.deepCopy());
 				}
 			}
-
+			for (String line : SetupCodec.setup(ranked).get("notes").getAsString().split("\\R"))
+				if (line.startsWith("Special attack: "))
+					hints.add(line);
 		}
+		StringBuilder notes = new StringBuilder("Source: " + source + "\nPreset: " + variant);
+		for (String hint : new LinkedHashSet<>(hints))
+			notes.append('\n').append(hint);
+		s.addProperty("notes", notes.toString());
 		SetupCodec.rebuildLayout(p);
 		return p;
 	}
@@ -275,18 +537,6 @@ public final class WikiParser
 				? "torso"
 				: key.equals("hands") ? "gloves" : key.equals("feet") ? "boots" : key;
 		return node.fields.get(alias);
-	}
-
-	private static String tabberVariant(String text, int offset, String fallback)
-	{
-		int start = text.lastIndexOf("<tabber", offset), closed = text.lastIndexOf("</tabber>", offset);
-		if (start < 0 || closed > start)
-			return fallback;
-		Matcher labels = Pattern.compile("(?m)^([^\\r\\n|{}<>=]{1,100})=\\s*$").matcher(text.substring(start, offset));
-		String label = fallback;
-		while (labels.find())
-			label = plain(labels.group(1));
-		return label;
 	}
 
 	public static String variant(JsonObject preset)
@@ -305,20 +555,22 @@ public final class WikiParser
 		String title = plain(pageTitle).replace('_', ' ').split("(?i)/Strategies", 2)[0];
 		if (title.length() > 50)
 			title = title.substring(0, 50);
+		text = mask(text);
+		Page page = new Page(text);
 		List<JsonObject> result = new ArrayList<>();
 		List<int[]> used = new ArrayList<>();
 		int search = 0;
-		while ((search = text.indexOf("{|", search)) >= 0)
+		while ((search = nextTable(text, search)) >= 0)
 		{
 			int end = search + 2, depth = 1;
 			while (end < text.length() - 1 && depth > 0)
 			{
-				if (text.startsWith("{|", end))
+				if (tableOpen(text, end))
 				{
 					depth++;
 					end++;
 				}
-				else if (text.startsWith("|}", end))
+				else if (tableClose(text, end))
 				{
 					depth--;
 					end++;
@@ -332,38 +584,20 @@ public final class WikiParser
 			String table = text.substring(search + 2, end - 2);
 			for (String row : split(table, "\n|-"))
 			{
-				Matcher header = Pattern.compile("(?m)^!\\s*(.*)$").matcher(row);
-				while (header.find())
-				{
-					int column = 0;
-					for (String cell : split(header.group(1), "!!"))
-					{
-						List<String> parts = split(cell, "|");
-						String name = plain(
-								parts.size() > 1 && parts.get(0).contains("=") ? parts.get(parts.size() - 1) : cell);
-						if (!name.isBlank())
-							headers.putIfAbsent(column, name);
-						column++;
-					}
-				}
-				if (!row.contains("{{"))
-					continue;
-				List<String> cells = new ArrayList<>();
-				for (String chunk : split("\n" + row, "\n|"))
-				{
-					if (chunk.trim().isEmpty() || chunk.startsWith("+") || !chunk.contains("{{")
-							&& chunk.trim().matches("(?s)(?:class|style|rowspan|colspan)\\s*=.*"))
-						continue;
-					for (String cell : split(chunk, "||"))
-						cells.addAll(split(cell, "\n!"));
-				}
-
+				List<Cell> cells = cells(row);
+				boolean templates = cells.stream().anyMatch(cell -> cell.text.contains("{{"));
 				for (int col = 0; col < cells.size(); col++)
 				{
-					String cell = cells.get(col);
-					if (!cell.contains("{{") && !plain(cell).isEmpty() && plain(cell).length() < 80)
-						headers.putIfAbsent(col, plain(cell));
-					for (Node node : nodes(cell))
+					Cell cell = cells.get(col);
+					if (!cell.text.contains("{{"))
+					{
+						String name = plain(cell.text);
+						boolean rowHeader = templates && cell.header && col == 0;
+						if (!rowHeader && !name.isEmpty() && name.length() < 80 && !name.matches(ATTRIBUTE))
+							headers.putIfAbsent(col, name);
+						continue;
+					}
+					for (Node node : nodes(cell.text))
 						if (concrete(node) || node.kind.equals("recommended equipment"))
 						{
 							List<List<Node>> groups = columns.computeIfAbsent(col, k -> new ArrayList<>());
@@ -374,18 +608,21 @@ public final class WikiParser
 						}
 				}
 			}
+			boolean setupTable = columns.values().stream().flatMap(List::stream)
+					.anyMatch(group -> has(group, "inventory"));
 			for (Map.Entry<Integer, List<List<Node>>> column : columns.entrySet())
 				for (List<Node> group : column.getValue())
-					if (group.stream().anyMatch(n -> n.kind.equals("inventory")))
+					if (has(group, "inventory") || setupTable && has(group, "equipment"))
 					{
-						result.add(fill(title, namedVariant(headers.getOrDefault(column.getKey(), ""), text, search,
+						add(result, fill(title, namedVariant(page, headers.getOrDefault(column.getKey(), ""), search,
 								tierName(result.size())), source, group));
 						used.add(new int[]{search, end});
 					}
 			search = end;
 		}
+		List<Node> all = nodes(text);
 		List<Node> free = new ArrayList<>();
-		for (Node node : nodes(text))
+		for (Node node : all)
 			if ((concrete(node) || node.kind.equals("recommended equipment"))
 					&& used.stream().noneMatch(range -> range[0] <= node.start && node.start < range[1]))
 				free.add(node);
@@ -393,28 +630,18 @@ public final class WikiParser
 		String variant = "";
 		for (Node node : free)
 		{
-			String nextVariant = tabberVariant(text, node.start, "");
-			if (!group.isEmpty()
-					&& (!variant.equals(nextVariant) || group.stream().anyMatch(n -> n.kind.equals(node.kind))))
+			String nextVariant = page.tabber(node.start);
+			if (!group.isEmpty() && (!variant.equals(nextVariant) || has(group, node.kind)))
 			{
-				if (group.stream().anyMatch(n -> n.kind.equals("inventory") || n.kind.equals("equipment")))
-					result.add(fill(title, namedVariant(variant, text, node.start, tierName(result.size())), source,
-							group));
-				else
-					result.addAll(recommendations(group, title, source));
+				emit(result, group, variant, page, title, source);
 				group = new ArrayList<>();
 			}
 			variant = nextVariant;
 			group.add(node);
 		}
-		if (group.stream().anyMatch(n -> n.kind.equals("inventory") || n.kind.equals("equipment")))
-			result.add(fill(title, namedVariant(variant, text, text.length(), tierName(result.size())), source, group));
-		else
-			result.addAll(recommendations(group, title, source));
-		if (result.size() > 100)
-			throw new IllegalArgumentException("Too many presets on this page.");
+		emit(result, group, variant, page, title, source);
 		if (result.isEmpty())
-			result.addAll(recommendations(nodes(text), title, source));
+			result.addAll(recommendations(all, title, source));
 		if (result.isEmpty())
 			throw new IllegalArgumentException(
 					"No Equipment, Inventory or Recommended equipment templates found. Use the Builder or import a setup.");
@@ -425,6 +652,73 @@ public final class WikiParser
 			setupName(preset, name.length() > 50 ? name.substring(0, 50) : name);
 		}
 		return result;
+	}
+
+	private static int nextTable(String text, int from)
+	{
+		int index = text.indexOf("{|", from);
+		while (index >= 0 && !tableOpen(text, index))
+			index = text.indexOf("{|", index + 2);
+		return index;
+	}
+
+	private static List<Cell> cells(String row)
+	{
+		List<Cell> cells = new ArrayList<>();
+		for (String line : split(row, "\n"))
+		{
+			String trimmed = line.trim();
+			if (trimmed.startsWith("|+") || trimmed.startsWith("|}"))
+				continue;
+			if (trimmed.startsWith("!"))
+			{
+				for (String header : split(trimmed.substring(1), "!!"))
+					for (String cell : split(header, "||"))
+						cells.add(new Cell(cellContent(cell), true));
+			}
+			else if (trimmed.startsWith("|"))
+			{
+				for (String cell : split(trimmed.substring(1), "||"))
+					cells.add(new Cell(cellContent(cell), false));
+			}
+			else if (!cells.isEmpty())
+				cells.get(cells.size() - 1).text += "\n" + line;
+		}
+		return cells;
+	}
+
+	private static String cellContent(String cell)
+	{
+		List<String> parts = split(cell, "|");
+		if (parts.size() > 1 && parts.get(0).contains("=") && !parts.get(0).contains("{{")
+				&& !parts.get(0).contains("[["))
+			return String.join("|", parts.subList(1, parts.size()));
+		return cell;
+	}
+
+	private static boolean has(List<Node> group, String kind)
+	{
+		return group.stream().anyMatch(n -> n.kind.equals(kind));
+	}
+
+	private static void emit(List<JsonObject> result, List<Node> group, String variant, Page page, String title,
+			String source)
+	{
+		if (group.isEmpty())
+			return;
+		if (has(group, "inventory") || has(group, "equipment"))
+			add(result, fill(title, namedVariant(page, variant, group.get(0).start, tierName(result.size())), source,
+					group));
+		else
+			for (JsonObject preset : recommendations(group, title, source))
+				add(result, preset);
+	}
+
+	private static void add(List<JsonObject> result, JsonObject preset)
+	{
+		if (result.size() >= MAX_PRESETS)
+			throw new IllegalArgumentException("Too many presets on this page.");
+		result.add(preset);
 	}
 
 	private static void setupName(JsonObject preset, String name)
@@ -481,7 +775,10 @@ public final class WikiParser
 			{
 				if (result.size() >= 100)
 					throw new IllegalArgumentException("Too many recommendation tables.");
-				String style = plain(table.fields.getOrDefault("style", "Gear"));
+				String style = plain(table.fields.getOrDefault("style", "Gear")
+						.replaceAll("(?i)\\[\\[(?:File|Image):[^\\]]+]]", ""));
+				if (style.isBlank())
+					style = "Gear";
 				if (style.length() > 80)
 					style = style.substring(0, 80);
 				JsonObject p = SetupCodec.blank(title);
@@ -493,43 +790,17 @@ public final class WikiParser
 					if (!keys[i].isEmpty())
 					{
 						JsonArray choices = new JsonArray();
-						java.util.Set<String> names = new java.util.LinkedHashSet<>();
+						Set<String> names = new LinkedHashSet<>();
 						boolean hasRecommendation = false;
-						for (int rank = 1; rank <= 10; rank++)
-						{
-							String value = table.fields.get(keys[i] + rank);
-							if (value == null || value.isBlank() || value.matches("(?i)none|empty|-"))
-								continue;
-							hasRecommendation = true;
-							// The first component represents this slot; read the linked source for the full combination.
-							boolean combination = value.contains("+");
-							int before = names.size();
-							List<Node> nested = nodes(value);
-							for (Node item : nested)
-								if (item.kind.equals("plink") && nested.stream()
-										.noneMatch(parent -> parent != item && parent.start < item.start
-												&& parent.end > item.end
-												&& (parent.kind.equals("efn") || parent.kind.equals("refn"))))
-								{
-									String name = itemName(value.substring(item.start, item.end));
-									if (!name.isEmpty() && name.length() < 150)
-									{
-										names.add(name);
-										if (combination)
-											break;
-									}
-								}
-							if (names.size() == before && !value.contains("{{"))
+						for (String parameter : i == 3 ? new String[]{"weapon", "2h"} : new String[]{keys[i]})
+							for (int rank = 1; rank <= 10; rank++)
 							{
-								for (String name : plain(value).split(combination ? "\\s*\\+\\s*" : "\\s+/\\s+"))
-								{
-									if (!name.isBlank() && name.length() < 150)
-										names.add(name.trim());
-									if (combination)
-										break;
-								}
+								String value = table.fields.get(parameter + rank);
+								if (value == null || value.matches(EMPTY))
+									continue;
+								hasRecommendation = true;
+								recommendedNames(value, names);
 							}
-						}
 						if (!hasRecommendation)
 							continue;
 						for (String name : names)
@@ -546,6 +817,15 @@ public final class WikiParser
 						setup.getAsJsonArray("eq").set(i, item);
 						populated++;
 					}
+				Set<String> special = new LinkedHashSet<>();
+				for (int rank = 1; rank <= 10; rank++)
+				{
+					String value = table.fields.get("special" + rank);
+					if (value != null && !value.matches(EMPTY))
+						recommendedNames(value, special);
+				}
+				if (!special.isEmpty())
+					notes.append("\nSpecial attack: ").append(String.join(" / ", special));
 				if (populated > 0)
 				{
 					String detail = notes.toString();
@@ -558,6 +838,41 @@ public final class WikiParser
 				}
 			}
 		return result;
+	}
+
+	/**
+	 * Item names of one ranked value. Only " + " between components marks a combination, whose first component
+	 * represents the slot; read the linked source for the full combination.
+	 */
+	private static void recommendedNames(String value, Set<String> names)
+	{
+		String source = mask(value);
+		List<Node> nested = nodes(source);
+		String bare = maskTemplates(source, nested, node -> true);
+		boolean combination = COMBINATION.matcher(bare.replaceAll("\\[\\[[^\\]]*]]", " ")).find();
+		boolean found = false;
+		for (Node item : nested)
+			if (item.kind.equals("plink") && !insideNote(item, nested))
+			{
+				String name = itemName(source.substring(item.start, item.end));
+				if (!name.isEmpty() && name.length() < 150)
+				{
+					names.add(name);
+					found = true;
+					if (combination)
+						break;
+				}
+			}
+		if (found)
+			return;
+		for (String part : plain(linkTargets(bare)).split(combination ? "\\s+\\+\\s+" : "\\s+/\\s+"))
+		{
+			String name = itemName(part);
+			if (name.matches(".*[A-Za-z0-9].*") && name.length() < 150)
+				names.add(name);
+			if (combination)
+				break;
+		}
 	}
 
 }

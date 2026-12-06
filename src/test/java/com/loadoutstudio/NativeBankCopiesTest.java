@@ -2,7 +2,16 @@
 package com.loadoutstudio;
 import static org.junit.Assert.*;
 
+import java.awt.Rectangle;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
+import net.runelite.api.FontTypeFace;
+import net.runelite.api.Point;
 import net.runelite.api.widgets.Widget;
+import net.runelite.api.widgets.WidgetType;
+import net.runelite.client.callback.ClientThread;
 import org.junit.Test;
 /** Native-slot contract fixture; never attaches to or controls a game client. */
 public class NativeBankCopiesTest
@@ -42,7 +51,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getContentType");
 		}
 
-		public net.runelite.api.widgets.Widget setContentType(int a0)
+		public Widget setContentType(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setContentType");
 		}
@@ -52,12 +61,12 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getClickMask");
 		}
 
-		public net.runelite.api.widgets.Widget setClickMask(int a0)
+		public Widget setClickMask(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setClickMask");
 		}
 
-		public net.runelite.api.widgets.Widget getParent()
+		public Widget getParent()
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: getParent");
 		}
@@ -67,32 +76,32 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getParentId");
 		}
 
-		public net.runelite.api.widgets.Widget getChild(int a0)
+		public Widget getChild(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: getChild");
 		}
 
-		public net.runelite.api.widgets.Widget[] getChildren()
+		public Widget[] getChildren()
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: getChildren");
 		}
 
-		public void setChildren(net.runelite.api.widgets.Widget[] a0)
+		public void setChildren(Widget[] a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setChildren");
 		}
 
-		public net.runelite.api.widgets.Widget[] getDynamicChildren()
+		public Widget[] getDynamicChildren()
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: getDynamicChildren");
 		}
 
-		public net.runelite.api.widgets.Widget[] getStaticChildren()
+		public Widget[] getStaticChildren()
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: getStaticChildren");
 		}
 
-		public net.runelite.api.widgets.Widget[] getNestedChildren()
+		public Widget[] getNestedChildren()
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: getNestedChildren");
 		}
@@ -127,7 +136,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getText");
 		}
 
-		public net.runelite.api.widgets.Widget setText(java.lang.String a0)
+		public Widget setText(java.lang.String a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setText");
 		}
@@ -137,7 +146,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getTextColor");
 		}
 
-		public net.runelite.api.widgets.Widget setTextColor(int a0)
+		public Widget setTextColor(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setTextColor");
 		}
@@ -147,7 +156,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getOpacity");
 		}
 
-		public net.runelite.api.widgets.Widget setOpacity(int a0)
+		public Widget setOpacity(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setOpacity");
 		}
@@ -157,7 +166,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getName");
 		}
 
-		public net.runelite.api.widgets.Widget setName(java.lang.String a0)
+		public Widget setName(java.lang.String a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setName");
 		}
@@ -167,7 +176,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getModelId");
 		}
 
-		public net.runelite.api.widgets.Widget setModelId(int a0)
+		public Widget setModelId(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setModelId");
 		}
@@ -177,7 +186,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getModelType");
 		}
 
-		public net.runelite.api.widgets.Widget setModelType(int a0)
+		public Widget setModelType(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setModelType");
 		}
@@ -187,7 +196,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getAnimationId");
 		}
 
-		public net.runelite.api.widgets.Widget setAnimationId(int a0)
+		public Widget setAnimationId(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setAnimationId");
 		}
@@ -197,7 +206,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getRotationX");
 		}
 
-		public net.runelite.api.widgets.Widget setRotationX(int a0)
+		public Widget setRotationX(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setRotationX");
 		}
@@ -207,7 +216,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getRotationY");
 		}
 
-		public net.runelite.api.widgets.Widget setRotationY(int a0)
+		public Widget setRotationY(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setRotationY");
 		}
@@ -217,7 +226,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getRotationZ");
 		}
 
-		public net.runelite.api.widgets.Widget setRotationZ(int a0)
+		public Widget setRotationZ(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setRotationZ");
 		}
@@ -227,7 +236,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getModelZoom");
 		}
 
-		public net.runelite.api.widgets.Widget setModelZoom(int a0)
+		public Widget setModelZoom(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setModelZoom");
 		}
@@ -242,12 +251,12 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getSpriteTiling");
 		}
 
-		public net.runelite.api.widgets.Widget setSpriteTiling(boolean a0)
+		public Widget setSpriteTiling(boolean a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setSpriteTiling");
 		}
 
-		public net.runelite.api.widgets.Widget setSpriteId(int a0)
+		public Widget setSpriteId(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setSpriteId");
 		}
@@ -262,7 +271,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: isSelfHidden");
 		}
 
-		public net.runelite.api.widgets.Widget setHidden(boolean a0)
+		public Widget setHidden(boolean a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setHidden");
 		}
@@ -272,7 +281,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getIndex");
 		}
 
-		public net.runelite.api.Point getCanvasLocation()
+		public Point getCanvasLocation()
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: getCanvasLocation");
 		}
@@ -297,7 +306,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: setHeight");
 		}
 
-		public java.awt.Rectangle getBounds()
+		public Rectangle getBounds()
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: getBounds");
 		}
@@ -307,7 +316,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getItemId");
 		}
 
-		public net.runelite.api.widgets.Widget setItemId(int a0)
+		public Widget setItemId(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setItemId");
 		}
@@ -317,12 +326,12 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getItemQuantity");
 		}
 
-		public net.runelite.api.widgets.Widget setItemQuantity(int a0)
+		public Widget setItemQuantity(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setItemQuantity");
 		}
 
-		public boolean contains(net.runelite.api.Point a0)
+		public boolean contains(Point a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: contains");
 		}
@@ -332,7 +341,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getScrollX");
 		}
 
-		public net.runelite.api.widgets.Widget setScrollX(int a0)
+		public Widget setScrollX(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setScrollX");
 		}
@@ -342,7 +351,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getScrollY");
 		}
 
-		public net.runelite.api.widgets.Widget setScrollY(int a0)
+		public Widget setScrollY(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setScrollY");
 		}
@@ -352,7 +361,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getScrollWidth");
 		}
 
-		public net.runelite.api.widgets.Widget setScrollWidth(int a0)
+		public Widget setScrollWidth(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setScrollWidth");
 		}
@@ -362,7 +371,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getScrollHeight");
 		}
 
-		public net.runelite.api.widgets.Widget setScrollHeight(int a0)
+		public Widget setScrollHeight(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setScrollHeight");
 		}
@@ -372,7 +381,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getOriginalX");
 		}
 
-		public net.runelite.api.widgets.Widget setOriginalX(int a0)
+		public Widget setOriginalX(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setOriginalX");
 		}
@@ -382,17 +391,17 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getOriginalY");
 		}
 
-		public net.runelite.api.widgets.Widget setOriginalY(int a0)
+		public Widget setOriginalY(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setOriginalY");
 		}
 
-		public net.runelite.api.widgets.Widget setPos(int a0, int a1)
+		public Widget setPos(int a0, int a1)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setPos");
 		}
 
-		public net.runelite.api.widgets.Widget setPos(int a0, int a1, int a2, int a3)
+		public Widget setPos(int a0, int a1, int a2, int a3)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setPos");
 		}
@@ -402,7 +411,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getOriginalHeight");
 		}
 
-		public net.runelite.api.widgets.Widget setOriginalHeight(int a0)
+		public Widget setOriginalHeight(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setOriginalHeight");
 		}
@@ -412,17 +421,17 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getOriginalWidth");
 		}
 
-		public net.runelite.api.widgets.Widget setOriginalWidth(int a0)
+		public Widget setOriginalWidth(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setOriginalWidth");
 		}
 
-		public net.runelite.api.widgets.Widget setSize(int a0, int a1)
+		public Widget setSize(int a0, int a1)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setSize");
 		}
 
-		public net.runelite.api.widgets.Widget setSize(int a0, int a1, int a2, int a3)
+		public Widget setSize(int a0, int a1, int a2, int a3)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setSize");
 		}
@@ -437,12 +446,12 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getSubOps");
 		}
 
-		public net.runelite.api.widgets.Widget createChild(int a0, int a1)
+		public Widget createChild(int a0, int a1)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: createChild");
 		}
 
-		public net.runelite.api.widgets.Widget createChild(int a0)
+		public Widget createChild(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: createChild");
 		}
@@ -517,7 +526,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: hasListener");
 		}
 
-		public net.runelite.api.widgets.Widget setHasListener(boolean a0)
+		public Widget setHasListener(boolean a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setHasListener");
 		}
@@ -562,7 +571,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getFontId");
 		}
 
-		public net.runelite.api.widgets.Widget setFontId(int a0)
+		public Widget setFontId(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setFontId");
 		}
@@ -602,7 +611,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getTextShadowed");
 		}
 
-		public net.runelite.api.widgets.Widget setTextShadowed(boolean a0)
+		public Widget setTextShadowed(boolean a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setTextShadowed");
 		}
@@ -632,7 +641,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getItemQuantityMode");
 		}
 
-		public net.runelite.api.widgets.Widget setItemQuantityMode(int a0)
+		public Widget setItemQuantityMode(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setItemQuantityMode");
 		}
@@ -642,7 +651,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getXPositionMode");
 		}
 
-		public net.runelite.api.widgets.Widget setXPositionMode(int a0)
+		public Widget setXPositionMode(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setXPositionMode");
 		}
@@ -652,7 +661,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getYPositionMode");
 		}
 
-		public net.runelite.api.widgets.Widget setYPositionMode(int a0)
+		public Widget setYPositionMode(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setYPositionMode");
 		}
@@ -662,7 +671,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getLineHeight");
 		}
 
-		public net.runelite.api.widgets.Widget setLineHeight(int a0)
+		public Widget setLineHeight(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setLineHeight");
 		}
@@ -672,7 +681,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getXTextAlignment");
 		}
 
-		public net.runelite.api.widgets.Widget setXTextAlignment(int a0)
+		public Widget setXTextAlignment(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setXTextAlignment");
 		}
@@ -682,7 +691,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getYTextAlignment");
 		}
 
-		public net.runelite.api.widgets.Widget setYTextAlignment(int a0)
+		public Widget setYTextAlignment(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setYTextAlignment");
 		}
@@ -692,7 +701,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getWidthMode");
 		}
 
-		public net.runelite.api.widgets.Widget setWidthMode(int a0)
+		public Widget setWidthMode(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setWidthMode");
 		}
@@ -702,12 +711,12 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: getHeightMode");
 		}
 
-		public net.runelite.api.widgets.Widget setHeightMode(int a0)
+		public Widget setHeightMode(int a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setHeightMode");
 		}
 
-		public net.runelite.api.FontTypeFace getFont()
+		public FontTypeFace getFont()
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: getFont");
 		}
@@ -717,7 +726,7 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: isFilled");
 		}
 
-		public net.runelite.api.widgets.Widget setFilled(boolean a0)
+		public Widget setFilled(boolean a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setFilled");
 		}
@@ -802,12 +811,12 @@ public class NativeBankCopiesTest
 			throw new UnsupportedOperationException("Unexpected Widget call: setOnScrollWheelListener");
 		}
 
-		public net.runelite.api.widgets.Widget getDragParent()
+		public Widget getDragParent()
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: getDragParent");
 		}
 
-		public net.runelite.api.widgets.Widget setDragParent(net.runelite.api.widgets.Widget a0)
+		public Widget setDragParent(Widget a0)
 		{
 			throw new UnsupportedOperationException("Unexpected Widget call: setDragParent");
 		}
@@ -848,7 +857,7 @@ public class NativeBankCopiesTest
 
 		public int getType()
 		{
-			return net.runelite.api.widgets.WidgetType.GRAPHIC;
+			return WidgetType.GRAPHIC;
 		}
 
 		public int getOriginalHeight()
@@ -1019,7 +1028,8 @@ public class NativeBankCopiesTest
 		NativeWidget spare = new NativeWidget(1, true, 995);
 		Widget[] children = {original, spare};
 		IndependentBankView view = new IndependentBankView(null, null, null, id -> id);
-		Widget copy = view.proxy(children, new int[]{391, -1}, original, 6, 391, 1499, "Manta ray", original.actions);
+		Deque<Widget> slots = view.freeSlots(children, new int[]{391, -1});
+		Widget copy = view.proxy(slots, original, 6, 391, 1499, "Manta ray", original.actions);
 		assertSame(spare, copy);
 		assertEquals(1, copy.getIndex());
 		assertEquals(391, copy.getItemId());
@@ -1027,17 +1037,138 @@ public class NativeBankCopiesTest
 		assertTrue(spare.hasMenuAction("Withdraw-5"));
 		assertEquals(0, spare.getClickMask());
 		assertEquals(1499, copy.getItemQuantity());
-		assertNull(view.proxy(children, new int[]{391, -1}, original, 7, 391, 1499, "Manta ray", original.actions));
+		assertNull(view.proxy(slots, original, 7, 391, 1499, "Manta ray", original.actions));
 		view.removeCopies();
 		assertEquals(995, spare.id);
 		assertEquals(15, spare.qty);
 		assertEquals("Original", spare.name);
 		assertEquals("Original operation", spare.actions[0]);
+		assertNull(spare.drag);
 		assertTrue(spare.hidden);
 		assertEquals(400, spare.x);
 		assertEquals(500, spare.y);
 		assertEquals(391, original.id);
 		assertEquals(1499, original.qty);
+	}
+
+	@Test
+	public void competingBankBuildRestoresCopiesAndSuspendsOurCallbacks()
+	{
+		ClientThread thread = new ClientThread()
+		{
+			@Override
+			public void invokeAtTickEnd(Runnable task)
+			{
+				// The native build is driven explicitly by this fixture.
+			}
+		};
+		IndependentBankView view = new IndependentBankView(null, thread,
+				() -> fail("The test controls the timing of the Bank build"), id -> id);
+		NativeWidget spare = new NativeWidget(1, true, 995);
+		view.select(new int[]{391}, id -> id == 391);
+		assertTrue(view.showing());
+		assertSame(spare, view.placeholder(view.freeSlots(new Widget[]{spare}, new int[]{-1}), 0, 391));
+
+		view.prepareBuild(true);
+		assertTrue(view.active());
+		assertFalse(view.showing());
+		assertEquals(995, spare.getItemId());
+		assertNull(spare.drag);
+		assertEquals(0, view.placeholders().length);
+		view.callback(null);
+		view.arrange();
+
+		view.prepareBuild(false);
+		assertTrue(view.showing());
+	}
+
+	@Test
+	public void activeLayoutFailureQueuesOneNativeRecoveryEvenIfRecoveryAlsoFails()
+	{
+		Deque<Runnable> queued = new ArrayDeque<>();
+		ClientThread thread = new ClientThread()
+		{
+			@Override
+			public void invokeAtTickEnd(Runnable task)
+			{
+				queued.addLast(task);
+			}
+		};
+		NativeWidget real = new NativeWidget(0, true, 391);
+		int[] builds = {0};
+		AssertionError recoveryError = new AssertionError("Native rebuild failed");
+		IndependentBankView view = new IndependentBankView(null, thread, () ->
+		{
+			if (++builds[0] == 2)
+			{
+				real.x = 400;
+				real.y = 500;
+				throw recoveryError;
+			}
+		}, id -> id);
+		List<Throwable> errors = new ArrayList<>();
+		view.onFailure(errors::add);
+		view.select(new int[]{391}, id -> id == 391);
+		queued.removeFirst().run();
+		real.x = 51;
+		real.y = 36;
+		AssertionError layoutError = new AssertionError("Layout interrupted after moving a real slot");
+		view.failLayout(layoutError);
+		assertFalse(view.active());
+		assertEquals(1, queued.size());
+		queued.removeFirst().run();
+		assertEquals(400, real.x);
+		assertEquals(500, real.y);
+		assertEquals(List.of(layoutError, recoveryError), errors);
+		assertTrue(queued.isEmpty());
+	}
+
+	@Test
+	public void restoreAssertionStillRestoresOtherCopiesAndPausesTheView()
+	{
+		AssertionError failure = new AssertionError("Native widget is no longer available");
+		NativeWidget invalid = new NativeWidget(0, true, 995)
+		{
+			@Override
+			public void revalidate()
+			{
+				if (hidden)
+					throw failure;
+			}
+		};
+		NativeWidget healthy = new NativeWidget(1, true, 996);
+		Widget[] children = {invalid, healthy};
+		IndependentBankView view = new IndependentBankView(null, null, null, id -> id);
+		List<Throwable> errors = new ArrayList<>();
+		view.onFailure(errors::add);
+		Deque<Widget> slots = view.freeSlots(children, new int[]{-1, -1});
+		assertSame(invalid, view.placeholder(slots, 0, 391));
+		assertSame(healthy, view.placeholder(slots, 1, 392));
+		assertNull(view.placeholder(slots, 2, 393));
+		view.removeCopies();
+		assertEquals(List.of(failure), errors);
+		assertEquals(996, healthy.getItemId());
+		assertNull(healthy.drag);
+		assertFalse(view.active());
+		view.removeCopies();
+		assertEquals(1, errors.size());
+	}
+
+	@Test
+	public void missingItemPlaceholderBorrowsDragWithoutWithdrawalActions()
+	{
+		NativeWidget spare = new NativeWidget(1, true, 995);
+		IndependentBankView view = new IndependentBankView(null, null, null, id -> id);
+		assertSame(spare, view.placeholder(view.freeSlots(new Widget[]{spare}, new int[]{-1}), 9, 391));
+		assertEquals(391, spare.getItemId());
+		assertEquals(120, spare.opacity);
+		assertNotNull(spare.drag);
+		assertNull(spare.op);
+		assertFalse(spare.hasMenuAction("Withdraw-1"));
+		view.removeCopies();
+		assertEquals(995, spare.getItemId());
+		assertNull(spare.drag);
+		assertArrayEquals(new Object[]{99}, spare.op);
 	}
 
 	@Test

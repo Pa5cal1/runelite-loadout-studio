@@ -42,6 +42,18 @@ public class RankedWikiAlternativesTest
 	}
 
 	@Test
+	public void recommendationNamesKeepTheStyleAndOmitWikiIcons()
+	{
+		String text = "{{Recommended equipment|style=[[File:Archive Guardian.png|30px]] Magic switch"
+				+ "|body1={{plink|Virtus robe top}}}}";
+		JsonObject preset = new WikiParser().parse(text, "The Fractured Archive",
+				"https://oldschool.runescape.wiki/w/The_Fractured_Archive/Strategies").get(0);
+		assertTrue(WikiParser.variant(preset), WikiParser.variant(preset).contains("Magic switch"));
+		assertFalse(WikiParser.variant(preset).contains("File:"));
+		assertEquals(List.of("Virtus robe top"), names(body(preset)));
+	}
+
+	@Test
 	public void concreteSetupsRetainAdjacentRankedTablesAndInventory()
 	{
 		List<JsonObject> p = presets();
