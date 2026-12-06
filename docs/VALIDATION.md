@@ -23,3 +23,11 @@ The updated native Bank handover, placeholder dragging, session transitions and 
 Calculation support is deliberately bounded. Encounter phases, unimplemented set effects, attack downtime and game conditions can affect real damage. See [release readiness](release-readiness.md#dps-limits) and the README.
 
 The repository includes regression tests for maintainers. Their presence does not imply they ran during this preparation.
+
+## Review follow-up — 6 December 2026
+
+Global keyboard-focus lookup was replaced with a search limited to the plugin's own Swing component trees. The Notes/caret/autosave regressions remain covered. The README now describes player workflows; build and contributor guidance is in CONTRIBUTING.md.
+
+The two fixed automatic-item preference sets moved from Java constants to packaged text resources. Before the change, membership was recorded from the existing compiled class. The new JAR matches that baseline for every item ID from 0 to 65,535: 1,572 automatic exclusions and 310 nonstandard defaults, with negative and out-of-range IDs still rejected. The tables retain their original attribution. This is data-only extraction, not downloaded or dynamically executed code.
+
+The regular Java 11 JAR and current RuneLite Checkstyle check passed. All 29 targeted regressions passed across focus, Notes typing, autosave, Builder/Library and item lookup. No client or gameplay was automated. The full source CI runs separately when this follow-up is uploaded.

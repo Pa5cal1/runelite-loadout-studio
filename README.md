@@ -4,7 +4,7 @@
 
 Create, capture and organise gear loadouts for Old School RuneScape. Find Wiki presets, adapt them to your owned gear and keep your setups in a character-specific library.
 
-Install **Loadout Studio** from the [RuneLite Plugin Hub](https://runelite.net/plugin-hub/show/loadout-studio). This branch prepares the 0.10.0 update; development previews can include features awaiting Plugin Hub review.
+Install **Loadout Studio** from the [RuneLite Plugin Hub](https://runelite.net/plugin-hub/show/loadout-studio).
 
 Loadout Studio works independently of Inventory Setups and the standalone Bank Tag Layouts plugin. Built-in Bank Tags is optional. No Docker installation is required.
 
@@ -27,7 +27,7 @@ Settings previews below are generated from the current configuration definitions
 
 ## Getting started
 
-For a development build, follow the instructions below. Enable **Loadout Studio** in RuneLite and click the Combat Tutor sword icon in the sidebar.
+Enable **Loadout Studio** in RuneLite and click the Combat Tutor sword icon in the sidebar.
 
 ![Sidebar icon](src/main/resources/com/loadoutstudio/combat-tutor.png)
 
@@ -187,25 +187,8 @@ Report bugs or suggestions through [GitHub issues](https://github.com/Pa5cal1/ru
 
 If you would like to support development, [buy me a coffee](https://buymeacoffee.com/pascalvdbe9). Donations are optional and unlock no features.
 
-## Development and validation
-
-Use JDK 11. From the repository root:
-
-```powershell
-.\gradlew.bat test jar shadowJar --no-daemon
-.\scripts\Launch-Test.bat
-```
-
-On Linux/macOS: `sh gradlew test jar shadowJar --no-daemon`.
-
-The regular JAR contains the plugin; the `*-all.jar` is the separate development client. For Jagex Accounts, follow RuneLite's [development-client login instructions](https://github.com/runelite/runelite/wiki/Using-Jagex-Accounts). The Hub uses the standard build; development/test launcher code is not part of its production plugin.
-
-- [Current release evidence and remaining limits](docs/release-readiness.md)
-- [Item identity compatibility](docs/item-id-compatibility.md)
-- [Validation record](docs/VALIDATION.md)
-- [Changelog](CHANGELOG.md)
-- [Asset and license credits](docs/ASSETS.md)
-
 ## Latest changes
 
-**0.10.0 (update candidate):** adds local DPS estimates and optional Actual DPS display, compact setup comparison, individual import selection, clearer item tooltips and improved Bank-filter handover. Fixes Notes editing, draft recovery, item variants and Wiki conversion. See the [changelog](CHANGELOG.md) and [validation record](docs/VALIDATION.md).
+**0.10.0:** adds local DPS estimates and optional Actual DPS display, compact setup comparison, individual import selection, clearer item tooltips and improved Bank-filter handover. Fixes Notes editing, draft recovery, item variants and Wiki conversion. See the [changelog](CHANGELOG.md).
+
+[Contributing and development](CONTRIBUTING.md) · [Asset and license credits](docs/ASSETS.md)

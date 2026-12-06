@@ -79,3 +79,8 @@ build/
 /docs/plugin-hub/README.md
 /docs/plugin-hub/submission-description.md
 /docs/plugin-hub/loadout-studio.example
+
+# Public contribution guide and bundled item-preference data
+!/CONTRIBUTING.md
+!/src/main/resources/com/loadoutstudio/automatic-item-exclusions.txt
+!/src/main/resources/com/loadoutstudio/nonstandard-default-items.txt

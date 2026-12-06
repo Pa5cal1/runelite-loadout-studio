@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.10.0 — update candidate
+## 0.10.0
 
 - Add a local DPS calculator using worn equipment or a saved setup, NPC search, potions, hearts, prayers and pre-pot preferences. Show Builder estimates and compact setup comparisons. Supported special weapon/ammo effects are described in the README; estimates do not model every game mechanic.
 - Add an optional Actual DPS overlay with configurable compact display and statistics. It uses observed damage; target/profile changes clear measurement state. Estimates and measurements can differ.
