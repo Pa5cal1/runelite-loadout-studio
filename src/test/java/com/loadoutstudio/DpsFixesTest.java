@@ -10,6 +10,8 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import com.google.gson.JsonObject;
+import java.awt.Component;
+import java.awt.Container;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -95,25 +97,25 @@ public class DpsFixesTest
 		});
 	}
 
-	private static JTextField field(java.awt.Container panel, String name)
+	private static JTextField field(Container panel, String name)
 	{
 		return (JTextField) OwnedGearPanelTest.find(panel, name);
 	}
 
 	@SuppressWarnings("unchecked")
-	private static <T> JComboBox<T> combo(java.awt.Container panel, String name)
+	private static <T> JComboBox<T> combo(Container panel, String name)
 	{
 		return (JComboBox<T>) OwnedGearPanelTest.find(panel, name);
 	}
 
-	private static String headline(java.awt.Container panel)
+	private static String headline(Container panel)
 	{
 		return ((JLabel) OwnedGearPanelTest.find(panel, "dpsHeadline")).getText();
 	}
 
-	private static String notice(java.awt.Container panel)
+	private static String notice(Container panel)
 	{
-		java.awt.Component notice = OwnedGearPanelTest.find(panel, "dpsResultNotice");
+		Component notice = OwnedGearPanelTest.find(panel, "dpsResultNotice");
 		return notice.isVisible() ? ((JTextArea) notice).getText() : "";
 	}
 

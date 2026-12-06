@@ -10,59 +10,104 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.FlowLayout;
 import java.awt.Font;
+import java.awt.Graphics;
+import java.awt.GraphicsEnvironment;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.GridLayout;
 import java.awt.Image;
 import java.awt.Insets;
+import java.awt.KeyboardFocusManager;
+import java.awt.Point;
+import java.awt.Rectangle;
+import java.awt.Toolkit;
 import java.awt.datatransfer.DataFlavor;
 import java.awt.datatransfer.StringSelection;
 import java.awt.datatransfer.Transferable;
+import java.awt.event.ActionEvent;
+import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.text.ParseException;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
+import javax.swing.AbstractAction;
+import javax.swing.AbstractButton;
 import javax.swing.BorderFactory;
+import javax.swing.Box;
 import javax.swing.BoxLayout;
+import javax.swing.DefaultListCellRenderer;
 import javax.swing.DefaultListModel;
 import javax.swing.Icon;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
+import javax.swing.JColorChooser;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
+import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JMenu;
+import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
+import javax.swing.JSpinner;
 import javax.swing.JTabbedPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
+import javax.swing.JToolTip;
+import javax.swing.JViewport;
+import javax.swing.KeyStroke;
 import javax.swing.ListSelectionModel;
+import javax.swing.Scrollable;
+import javax.swing.SpinnerNumberModel;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import javax.swing.TransferHandler;
+import javax.swing.UIManager;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.plaf.basic.BasicTabbedPaneUI;
+import javax.swing.text.AbstractDocument;
+import javax.swing.text.AttributeSet;
+import javax.swing.text.BadLocationException;
+import javax.swing.text.DocumentFilter;
+import javax.swing.text.JTextComponent;
+import net.runelite.api.EquipmentInventorySlot;
 import net.runelite.client.ui.FontManager;
 import net.runelite.client.ui.PluginPanel;
+import net.runelite.client.util.Filepath;
 
 public final class StudioPanel extends PluginPanel
 {
@@ -136,7 +181,7 @@ public final class StudioPanel extends PluginPanel
 		{
 		}
 
-		default void observeBank(java.util.function.BiConsumer<Map<Integer, Integer>, Map<Integer, Integer>> observer)
+		default void observeBank(BiConsumer<Map<Integer, Integer>, Map<Integer, Integer>> observer)
 		{
 		}
 
@@ -150,7 +195,7 @@ public final class StudioPanel extends PluginPanel
 
 		default void availableGear(JsonObject expected, Consumer<OwnedGear> success, Consumer<String> error)
 		{
-			success.accept(new OwnedGear(java.util.Collections.emptyMap(), java.util.Collections.emptyMap(), 0, false));
+			success.accept(new OwnedGear(Collections.emptyMap(), Collections.emptyMap(), 0, false));
 		}
 
 		default void updateBankFilter(JsonObject p, String scope, Consumer<String> status, Consumer<JsonArray> layout)
@@ -207,7 +252,7 @@ public final class StudioPanel extends PluginPanel
 
 		default void localWikiSuggestions(String query, Consumer<List<String>> callback)
 		{
-			callback.accept(java.util.Collections.emptyList());
+			callback.accept(Collections.emptyList());
 		}
 
 		default void openSupportPage()
@@ -254,7 +299,7 @@ public final class StudioPanel extends PluginPanel
 
 		default void copyText(String value)
 		{
-			java.awt.Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(value), null);
+			Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(value), null);
 		}
 
 		default boolean guestLibrary()
@@ -384,9 +429,9 @@ public final class StudioPanel extends PluginPanel
 	private final JTextField search = new JTextField(), setupName = new JTextField()
 	{
 		@Override
-		public javax.swing.JToolTip createToolTip()
+		public JToolTip createToolTip()
 		{
-			javax.swing.JToolTip tip = super.createToolTip();
+			JToolTip tip = super.createToolTip();
 			tip.putClientProperty("html.disable", true);
 			return StudioTheme.tooltip(tip);
 		}
@@ -417,7 +462,7 @@ public final class StudioPanel extends PluginPanel
 	private final JLabel gearReadiness = new JLabel("Worn gear: not checked")
 	{
 		@Override
-		public javax.swing.JToolTip createToolTip()
+		public JToolTip createToolTip()
 		{
 			return StudioTheme.tooltip(super.createToolTip());
 		}
@@ -432,7 +477,7 @@ public final class StudioPanel extends PluginPanel
 	private int alternativeGroups;
 	private static final String ALTERNATIVES = "My gear alternatives";
 	private String autoShownAlternativeSession;
-	private final javax.swing.Timer autoSaveTimer = new javax.swing.Timer(400, e -> autoSaveNow());
+	private final Timer autoSaveTimer = new Timer(400, e -> autoSaveNow());
 	private long alternativeRequestVersion;
 	private Boolean appliedAutoExpand;
 	private LoadoutStudioConfig.LibraryOrder libraryOrder = LoadoutStudioConfig.LibraryOrder.ALPHABETICAL;
@@ -500,12 +545,12 @@ public final class StudioPanel extends PluginPanel
 			}
 
 			@Override
-			protected void paintTabArea(java.awt.Graphics g, int placement, int selected)
+			protected void paintTabArea(Graphics g, int placement, int selected)
 			{
 			}
 
 			@Override
-			protected void paintContentBorder(java.awt.Graphics g, int placement, int selected)
+			protected void paintContentBorder(Graphics g, int placement, int selected)
 			{
 			}
 
@@ -539,7 +584,7 @@ public final class StudioPanel extends PluginPanel
 		coffee.setPreferredSize(new Dimension(94, 28));
 		JButton gitHub = button("", () -> attempt(host::openIssuePage));
 		gitHub.setName("studioGitHub");
-		java.net.URL githubIcon = StudioPanel.class.getResource("github.png");
+		URL githubIcon = StudioPanel.class.getResource("github.png");
 		if (githubIcon == null)
 			gitHub.setText("GH");
 		else
@@ -615,7 +660,7 @@ public final class StudioPanel extends PluginPanel
 		catalogueQuery.addActionListener(e -> refreshCatalogue());
 		catalogueList.setName("catalogueItems");
 		catalogueList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-		catalogueList.registerKeyboardAction(e -> addSelectedItem(), javax.swing.KeyStroke.getKeyStroke("ENTER"),
+		catalogueList.registerKeyboardAction(e -> addSelectedItem(), KeyStroke.getKeyStroke("ENTER"),
 				JComponent.WHEN_FOCUSED);
 		catalogueList.setVisibleRowCount(4);
 		catalogueList.addListSelectionListener(e ->
@@ -631,19 +676,19 @@ public final class StudioPanel extends PluginPanel
 		catalogueList.setTransferHandler(new TransferHandler()
 		{
 			@Override
-			public int getSourceActions(javax.swing.JComponent c)
+			public int getSourceActions(JComponent c)
 			{
 				return COPY;
 			}
 
 			@Override
-			protected void exportDone(javax.swing.JComponent source, Transferable data, int action)
+			protected void exportDone(JComponent source, Transferable data, int action)
 			{
 				ItemDragImage.finish(this);
 			}
 
 			@Override
-			protected Transferable createTransferable(javax.swing.JComponent c)
+			protected Transferable createTransferable(JComponent c)
 			{
 				String value = catalogueDragPayload();
 				ItemInfo selected = catalogueList.getSelectedValue();
@@ -652,9 +697,9 @@ public final class StudioPanel extends PluginPanel
 				return value == null ? null : new StringSelection(value);
 			}
 		});
-		if (!java.awt.GraphicsEnvironment.isHeadless())
+		if (!GraphicsEnvironment.isHeadless())
 			catalogueList.setDragEnabled(true);
-		catalogueList.addMouseListener(new java.awt.event.MouseAdapter()
+		catalogueList.addMouseListener(new MouseAdapter()
 		{
 			@Override
 			public void mouseClicked(MouseEvent e)
@@ -663,20 +708,20 @@ public final class StudioPanel extends PluginPanel
 					addSelectedItem();
 			}
 		});
-		getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(javax.swing.KeyStroke.getKeyStroke("control S"),
+		getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke("control S"),
 				"saveSetup");
-		getActionMap().put("saveSetup", new javax.swing.AbstractAction()
+		getActionMap().put("saveSetup", new AbstractAction()
 		{
-			public void actionPerformed(java.awt.event.ActionEvent e)
+			public void actionPerformed(ActionEvent e)
 			{
 				saveDraft(false);
 			}
 		});
-		getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(javax.swing.KeyStroke.getKeyStroke("control F"),
+		getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke("control F"),
 				"findItems");
-		getActionMap().put("findItems", new javax.swing.AbstractAction()
+		getActionMap().put("findItems", new AbstractAction()
 		{
-			public void actionPerformed(java.awt.event.ActionEvent e)
+			public void actionPerformed(ActionEvent e)
 			{
 				if (tabs.getSelectedIndex() == 0)
 					search.requestFocusInWindow();
@@ -881,7 +926,7 @@ public final class StudioPanel extends PluginPanel
 		draft.add("layout", BankLayouts.generate(draft, editorLayout, editorBottom));
 		syncBankFilter();
 	}
-	private static final class Column extends JPanel implements javax.swing.Scrollable
+	private static final class Column extends JPanel implements Scrollable
 	{
 		Column()
 		{
@@ -894,19 +939,19 @@ public final class StudioPanel extends PluginPanel
 		@Override
 		protected void addImpl(Component child, Object constraints, int index)
 		{
-			if (child instanceof javax.swing.JComponent)
-				((javax.swing.JComponent) child).setAlignmentX(Component.LEFT_ALIGNMENT);
+			if (child instanceof JComponent)
+				((JComponent) child).setAlignmentX(Component.LEFT_ALIGNMENT);
 			if (child instanceof JTextField || child instanceof JComboBox)
 			{
 				child.setPreferredSize(new Dimension(210, 30));
 				child.setMaximumSize(new Dimension(500, 30));
 			}
-			if (child instanceof javax.swing.AbstractButton || child instanceof JLabel)
+			if (child instanceof AbstractButton || child instanceof JLabel)
 				child.setMaximumSize(new Dimension(500, Math.max(26, child.getPreferredSize().height)));
 			if (child instanceof JPanel && !(child instanceof Column))
 				child.setMaximumSize(new Dimension(500, child.getPreferredSize().height));
 			if (getComponentCount() > 0)
-				super.addImpl(javax.swing.Box.createVerticalStrut(5), null, -1);
+				super.addImpl(Box.createVerticalStrut(5), null, -1);
 			super.addImpl(child, constraints, index);
 		}
 
@@ -929,13 +974,13 @@ public final class StudioPanel extends PluginPanel
 		}
 
 		@Override
-		public int getScrollableUnitIncrement(java.awt.Rectangle r, int orientation, int direction)
+		public int getScrollableUnitIncrement(Rectangle r, int orientation, int direction)
 		{
 			return 18;
 		}
 
 		@Override
-		public int getScrollableBlockIncrement(java.awt.Rectangle r, int orientation, int direction)
+		public int getScrollableBlockIncrement(Rectangle r, int orientation, int direction)
 		{
 			return Math.max(18, r.height - 18);
 		}
@@ -1081,20 +1126,20 @@ public final class StudioPanel extends PluginPanel
 		return pane;
 	}
 
-	private static void limitLength(javax.swing.text.JTextComponent field, int max)
+	private static void limitLength(JTextComponent field, int max)
 	{
-		((javax.swing.text.AbstractDocument) field.getDocument()).setDocumentFilter(new javax.swing.text.DocumentFilter()
+		((AbstractDocument) field.getDocument()).setDocumentFilter(new DocumentFilter()
 		{
 			@Override
-			public void insertString(FilterBypass bypass, int offset, String text, javax.swing.text.AttributeSet attributes)
-					throws javax.swing.text.BadLocationException
+			public void insertString(FilterBypass bypass, int offset, String text, AttributeSet attributes)
+					throws BadLocationException
 			{
 				replace(bypass, offset, 0, text, attributes);
 			}
 
 			@Override
 			public void replace(FilterBypass bypass, int offset, int length, String text,
-					javax.swing.text.AttributeSet attributes) throws javax.swing.text.BadLocationException
+					AttributeSet attributes) throws BadLocationException
 			{
 				String value = text == null ? "" : text;
 				int room = Math.max(0, max - (bypass.getDocument().getLength() - length));
@@ -1301,8 +1346,8 @@ public final class StudioPanel extends PluginPanel
 	{
 		if (page.fetchedAt < 1)
 			return "";
-		String date = java.time.Instant.ofEpochMilli(page.fetchedAt).atZone(java.time.ZoneId.systemDefault())
-				.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
+		String date = Instant.ofEpochMilli(page.fetchedAt).atZone(ZoneId.systemDefault())
+				.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
 		return (page.stale ? "Stale cached source · " : page.cached ? "Cached source · " : "Fetched from Wiki · ")
 				+ date;
 	}
@@ -1534,7 +1579,7 @@ public final class StudioPanel extends PluginPanel
 	private JPanel libraryTab()
 	{
 		JPanel p = new JPanel(new BorderLayout(0, 8)), controls = vertical();
-		JPanel toolbar = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 3, 0));
+		JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 3, 0));
 		toolbar.setName("libraryToolbar");
 		toolbar.add(libraryTool("New setup", SidebarIcon.Kind.NEW,
 				() -> createLocalDraft(SetupCodec.blank("New loadout"))));
@@ -1618,7 +1663,7 @@ public final class StudioPanel extends PluginPanel
 		host.bankSections(bankSections(library));
 		Component focused = focusOwnerIn(libraryRows);
 		libraryRows.removeAll();
-		String query = search.getText().trim().toLowerCase(java.util.Locale.ROOT);
+		String query = search.getText().trim().toLowerCase(Locale.ROOT);
 		int matching = 0;
 		List<SetupLibrary.Section> groups = new ArrayList<>();
 		groups.add(new SetupLibrary.Section("Unfiled"));
@@ -1665,8 +1710,8 @@ public final class StudioPanel extends PluginPanel
 				installLibrarySource((JButton) setupRow.getComponent(0), entry.id, group.id);
 				installLibraryTarget(setupRow, group.id);
 				String rowOwner = recoveryOwner;
-				javax.swing.JPopupMenu ordering = new javax.swing.JPopupMenu();
-				javax.swing.JMenuItem copy = new javax.swing.JMenuItem("Copy as Inventory Setups JSON");
+				JPopupMenu ordering = new JPopupMenu();
+				JMenuItem copy = new JMenuItem("Copy as Inventory Setups JSON");
 				copy.addActionListener(e -> attempt(StudioDiagnostics.Operation.EXPORT_COPY, () ->
 				{
 					if (disposed || !Objects.equals(rowOwner, recoveryOwner)
@@ -1684,19 +1729,19 @@ public final class StudioPanel extends PluginPanel
 					}
 				}));
 				ordering.add(copy);
-				javax.swing.JMenuItem export = new javax.swing.JMenuItem("Export…");
+				JMenuItem export = new JMenuItem("Export…");
 				export.addActionListener(e ->
 				{
 					if (!disposed && Objects.equals(rowOwner, recoveryOwner))
 						openExport(entry.id);
 				});
 				ordering.add(export);
-				javax.swing.JMenuItem compare = new javax.swing.JMenuItem("Compare setups…");
+				JMenuItem compare = new JMenuItem("Compare setups…");
 				compare.addActionListener(e -> compareSavedSetups(entry.id, rowOwner));
 				ordering.add(compare);
 				for (int direction : new int[]{-1, 1})
 				{
-					javax.swing.JMenuItem move = new javax.swing.JMenuItem(direction < 0 ? "Move up" : "Move down");
+					JMenuItem move = new JMenuItem(direction < 0 ? "Move up" : "Move down");
 					move.addActionListener(e ->
 					{
 						if (rowOwner.equals(recoveryOwner))
@@ -1708,11 +1753,11 @@ public final class StudioPanel extends PluginPanel
 				JButton setupButton = (JButton) setupRow.getComponent(0);
 				setupButton.setComponentPopupMenu(ordering);
 				setupButton.getInputMap(JComponent.WHEN_FOCUSED).put(
-						javax.swing.KeyStroke.getKeyStroke("shift F10"), "setupActions");
-				setupButton.getActionMap().put("setupActions", new javax.swing.AbstractAction()
+						KeyStroke.getKeyStroke("shift F10"), "setupActions");
+				setupButton.getActionMap().put("setupActions", new AbstractAction()
 				{
 					@Override
-					public void actionPerformed(java.awt.event.ActionEvent event)
+					public void actionPerformed(ActionEvent event)
 					{
 						showSidebarPopup(ordering, setupButton);
 					}
@@ -1762,7 +1807,7 @@ public final class StudioPanel extends PluginPanel
 
 	private static Component focusOwnerIn(Container... roots)
 	{
-		Component owner = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+		Component owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
 		if (owner != null)
 			for (Container root : roots)
 				if (SwingUtilities.isDescendingFrom(owner, root))
@@ -1812,9 +1857,9 @@ public final class StudioPanel extends PluginPanel
 
 	private static boolean sameSlot(Component a, Component b)
 	{
-		if (!(a instanceof javax.swing.JComponent) || !(b instanceof javax.swing.JComponent))
+		if (!(a instanceof JComponent) || !(b instanceof JComponent))
 			return true;
-		javax.swing.JComponent first = (javax.swing.JComponent) a, second = (javax.swing.JComponent) b;
+		JComponent first = (JComponent) a, second = (JComponent) b;
 		return Objects.equals(first.getClientProperty("slotContainer"), second.getClientProperty("slotContainer"))
 				&& Objects.equals(first.getClientProperty("slotIndex"), second.getClientProperty("slotIndex"));
 	}
@@ -2107,7 +2152,7 @@ public final class StudioPanel extends PluginPanel
 								for (int i = 0; i < draft.getAsJsonArray("layout").size(); i++)
 									if (draft.getAsJsonArray("layout").get(i).getAsInt() == oldId)
 										draft.getAsJsonArray("layout").set(i,
-												new com.google.gson.JsonPrimitive(first.id));
+												new JsonPrimitive(first.id));
 							item.addProperty("id", first.id);
 							item.addProperty("label", first.name);
 							itemCache.put(first.id, first);
@@ -2118,7 +2163,7 @@ public final class StudioPanel extends PluginPanel
 						{
 							for (int i = 0; i < draft.getAsJsonArray("layout").size(); i++)
 								if (draft.getAsJsonArray("layout").get(i).getAsInt() == oldId)
-									draft.getAsJsonArray("layout").set(i, new com.google.gson.JsonPrimitive(-1));
+									draft.getAsJsonArray("layout").set(i, new JsonPrimitive(-1));
 							item.addProperty("id", 0);
 							unresolved++;
 						}
@@ -2295,12 +2340,12 @@ public final class StudioPanel extends PluginPanel
 			return;
 		bankMenuToken = draft == null ? null : session;
 		dpsPanel.useSetup(draft, !Objects.equals(session, renderedSession));
-		javax.swing.JViewport viewport = builder.getParent() instanceof javax.swing.JViewport
-				? (javax.swing.JViewport) builder.getParent()
+		JViewport viewport = builder.getParent() instanceof JViewport
+				? (JViewport) builder.getParent()
 				: null;
-		java.awt.Point viewportPosition = viewport != null && session.equals(renderedSession)
+		Point viewportPosition = viewport != null && session.equals(renderedSession)
 				? viewport.getViewPosition()
-				: new java.awt.Point();
+				: new Point();
 		String renderToken = session;
 		if (!Objects.equals(session, renderedSession))
 		{
@@ -2351,13 +2396,13 @@ public final class StudioPanel extends PluginPanel
 				SwingUtilities.invokeLater(() ->
 				{
 					if (!disposed && renderToken.equals(session))
-						viewport.setViewPosition(new java.awt.Point(0, Math.min(viewportPosition.y,
+						viewport.setViewPosition(new Point(0, Math.min(viewportPosition.y,
 								Math.max(0, builder.getPreferredSize().height - viewport.getExtentSize().height))));
 				});
 		}
 	}
 
-	private static void setTextKeepingCaret(javax.swing.text.JTextComponent field, String value)
+	private static void setTextKeepingCaret(JTextComponent field, String value)
 	{
 		if (field.getText().equals(value))
 			return;
@@ -2400,7 +2445,7 @@ public final class StudioPanel extends PluginPanel
 		titleBar.add(setupName, BorderLayout.CENTER);
 		titleBar.add(button("Save", () -> saveDraft(false)), BorderLayout.EAST);
 		builderTools.add(titleBar);
-		JPanel dpsRow = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 0, 0));
+		JPanel dpsRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
 		dpsRow.add(dpsSummary);
 		JButton export = button("Export…", () -> openExport(null));
 		export.setName("setupExport");
@@ -2442,7 +2487,7 @@ public final class StudioPanel extends PluginPanel
 		}));
 		setupActions.add(setupToggle("color", 3, "Edit highlight color", true, () ->
 		{
-			Color color = javax.swing.JColorChooser.showDialog(this, "Highlight color", highlightColor());
+			Color color = JColorChooser.showDialog(this, "Highlight color", highlightColor());
 			if (color != null)
 			{
 				setup.addProperty("hc", String.format("#FF%06X", color.getRGB() & 0xFFFFFF));
@@ -2532,12 +2577,12 @@ public final class StudioPanel extends PluginPanel
 		String owner = recoveryOwner;
 		JList<String> choices = new JList<>(names);
 		choices.setName("dpsSavedSetups");
-		javax.swing.DefaultListCellRenderer renderer = new javax.swing.DefaultListCellRenderer();
+		DefaultListCellRenderer renderer = new DefaultListCellRenderer();
 		renderer.putClientProperty("html.disable", true);
 		choices.setCellRenderer(renderer);
 		choices.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
 		choices.setVisibleRowCount(Math.min(8, names.size()));
-		javax.swing.JPopupMenu popup = new javax.swing.JPopupMenu();
+		JPopupMenu popup = new JPopupMenu();
 		Runnable choose = () ->
 		{
 			if (choices.isSelectionEmpty() || disposed || !Objects.equals(owner, recoveryOwner))
@@ -2555,9 +2600,9 @@ public final class StudioPanel extends PluginPanel
 					dpsPanel.useSavedGear(entry.portable, SetupCodec.name(entry.portable));
 			}
 		};
-		choices.registerKeyboardAction(e -> choose.run(), javax.swing.KeyStroke.getKeyStroke("ENTER"),
+		choices.registerKeyboardAction(e -> choose.run(), KeyStroke.getKeyStroke("ENTER"),
 				JComponent.WHEN_FOCUSED);
-		choices.addMouseListener(new java.awt.event.MouseAdapter()
+		choices.addMouseListener(new MouseAdapter()
 		{
 			@Override
 			public void mouseClicked(MouseEvent e)
@@ -2581,9 +2626,9 @@ public final class StudioPanel extends PluginPanel
 		choices.requestFocusInWindow();
 	}
 
-	private void showSidebarPopup(javax.swing.JPopupMenu popup, JComponent anchor)
+	private void showSidebarPopup(JPopupMenu popup, JComponent anchor)
 	{
-		java.awt.Point origin = SwingUtilities.convertPoint(anchor, 0, 0, this);
+		Point origin = SwingUtilities.convertPoint(anchor, 0, 0, this);
 		Dimension size = popup.getPreferredSize();
 		int x = Math.max(0, Math.min(origin.x, getWidth() - size.width));
 		int y = origin.y + anchor.getHeight();
@@ -2620,7 +2665,7 @@ public final class StudioPanel extends PluginPanel
 	}
 
 	private void openComparisonPicker(JPanel picker, String excludedId, String owner, JsonObject first,
-			java.util.function.Supplier<JsonObject> currentSetup)
+			Supplier<JsonObject> currentSetup)
 	{
 		List<SetupLibrary.Entry> choices = new ArrayList<>();
 		for (SetupLibrary.Entry entry : library.setups)
@@ -2681,11 +2726,11 @@ public final class StudioPanel extends PluginPanel
 				search.requestFocusInWindow();
 		});
 		form.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(
-				javax.swing.KeyStroke.getKeyStroke("ESCAPE"), "cancelComparison");
-		form.getActionMap().put("cancelComparison", new javax.swing.AbstractAction()
+				KeyStroke.getKeyStroke("ESCAPE"), "cancelComparison");
+		form.getActionMap().put("cancelComparison", new AbstractAction()
 		{
 			@Override
-			public void actionPerformed(java.awt.event.ActionEvent event)
+			public void actionPerformed(ActionEvent event)
 			{
 				cancel.doClick();
 			}
@@ -2716,7 +2761,7 @@ public final class StudioPanel extends PluginPanel
 		tabs.setSelectedIndex(4);
 		dpsPanel.compareAfterCalculation(() -> updateSavedComparison(first, second));
 		JScrollPane view = (JScrollPane) tabs.getSelectedComponent();
-		view.getViewport().setViewPosition(new java.awt.Point());
+		view.getViewport().setViewPosition(new Point());
 	}
 
 	private void updateSavedComparison(JsonObject first, JsonObject second)
@@ -2725,11 +2770,11 @@ public final class StudioPanel extends PluginPanel
 		String setups = SetupCodec.name(first) + " → " + SetupCodec.name(second);
 		String changes = savedSetupChanges(first, second);
 		dpsPanel.showComparison(request, setups, "", "", changes);
-		java.util.function.Consumer<String> unavailable = reason ->
+		Consumer<String> unavailable = reason ->
 				dpsPanel.showComparison(request, setups, reason, "", changes);
 		dpsPanel.evaluateRelatedGear(first, before ->
 				dpsPanel.evaluateRelatedGear(second, after -> dpsPanel.showComparison(request, setups,
-						dpsPanel.comparisonScope(), String.format(java.util.Locale.ROOT,
+						dpsPanel.comparisonScope(), String.format(Locale.ROOT,
 								"%.2f → %.2f DPS (%+.2f)", before, after, after - before), changes), unavailable),
 				unavailable);
 	}
@@ -2833,7 +2878,7 @@ public final class StudioPanel extends PluginPanel
 			setup.addProperty("fb", false);
 			result.add("layout", BankLayouts.generate(result, editorLayout, editorBottom));
 			newDraft(result);
-			message(String.format(java.util.Locale.ROOT, "Review %d owned replacements · %.2f estimated DPS.",
+			message(String.format(Locale.ROOT, "Review %d owned replacements · %.2f estimated DPS.",
 					selected.size(), dps));
 			return;
 		}
@@ -2949,7 +2994,7 @@ public final class StudioPanel extends PluginPanel
 		builder.add(loadoutSection("Equipment", equipment));
 		spellbook.setBorder(highlighting() && differences.contains("spellbook")
 				? BorderFactory.createLineBorder(highlightColor(), 2)
-				: javax.swing.UIManager.getBorder("ComboBox.border"));
+				: UIManager.getBorder("ComboBox.border"));
 		spellbook.setPreferredSize(new Dimension(132, 28));
 		builder.add(loadoutSection("Spellbook", spellbook));
 		JPanel quiver = itemGrid(1, 1);
@@ -3040,8 +3085,8 @@ public final class StudioPanel extends PluginPanel
 		}
 		if (positions.isEmpty())
 			throw new IllegalStateException("Add an item to the Bank layout first.");
-		javax.swing.JSpinner destination = new javax.swing.JSpinner(
-				new javax.swing.SpinnerNumberModel(1, 1, 8192, 1));
+		JSpinner destination = new JSpinner(
+				new SpinnerNumberModel(1, 1, 8192, 1));
 		JPanel form = vertical();
 		form.add(text("Item to move"));
 		form.add(source);
@@ -3054,7 +3099,7 @@ public final class StudioPanel extends PluginPanel
 		{
 			destination.commitEdit();
 		}
-		catch (java.text.ParseException ex)
+		catch (ParseException ex)
 		{
 			throw new IllegalArgumentException("Enter a destination slot from 1 to 8192.");
 		}
@@ -3194,13 +3239,13 @@ public final class StudioPanel extends PluginPanel
 		section.setName("loadoutSection:" + title);
 		section.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, OUTLINE),
 				BorderFactory.createEmptyBorder(10, 4, 8, 4)));
-		JLabel label = text(title.toUpperCase(java.util.Locale.ROOT));
+		JLabel label = text(title.toUpperCase(Locale.ROOT));
 		label.setName("loadoutSectionTitle");
 		label.setFont(StudioTheme.SECTION);
 		label.setHorizontalAlignment(JLabel.LEFT);
 		label.setForeground(GOLD);
 		section.add(label, BorderLayout.NORTH);
-		JPanel centered = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.CENTER, 0, 0));
+		JPanel centered = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 0));
 		centered.add(content);
 		section.add(centered, BorderLayout.CENTER);
 		return section;
@@ -3339,13 +3384,13 @@ public final class StudioPanel extends PluginPanel
 		button.setTransferHandler(new TransferHandler()
 		{
 			@Override
-			public int getSourceActions(javax.swing.JComponent c)
+			public int getSourceActions(JComponent c)
 			{
 				return MOVE;
 			}
 
 			@Override
-			protected Transferable createTransferable(javax.swing.JComponent c)
+			protected Transferable createTransferable(JComponent c)
 			{
 				String value = dragPayload(key, index);
 				ItemDragImage.prepare(this, button, button.getIcon());
@@ -3353,7 +3398,7 @@ public final class StudioPanel extends PluginPanel
 			}
 
 			@Override
-			protected void exportDone(javax.swing.JComponent source, Transferable data, int action)
+			protected void exportDone(JComponent source, Transferable data, int action)
 			{
 				ItemDragImage.finish(this);
 			}
@@ -3389,9 +3434,9 @@ public final class StudioPanel extends PluginPanel
 				}
 			}
 		});
-		java.awt.event.MouseAdapter drag = new java.awt.event.MouseAdapter()
+		MouseAdapter drag = new MouseAdapter()
 		{
-			private java.awt.Point start;
+			private Point start;
 			private boolean started;
 			@Override
 			public void mousePressed(MouseEvent e)
@@ -3427,13 +3472,13 @@ public final class StudioPanel extends PluginPanel
 		{
 			if (disposed || !token.equals(session) || revision != draftRevision)
 				return;
-			javax.swing.JPopupMenu menu = new javax.swing.JPopupMenu();
+			JPopupMenu menu = new JPopupMenu();
 			OwnedGear.Proposal proposal = stock.alternatives(draft, host::defaultItem).stream()
 					.filter(candidate -> key.equals(candidate.container) && index == candidate.index)
 					.findFirst().orElse(null);
 			if (proposal == null)
 			{
-				javax.swing.JMenuItem status = new javax.swing.JMenuItem(
+				JMenuItem status = new JMenuItem(
 						stock.observedAt == 0 ? "Open your Bank to check alternatives" : "No owned alternatives for this slot");
 				status.setEnabled(false);
 				menu.add(status);
@@ -3442,11 +3487,11 @@ public final class StudioPanel extends PluginPanel
 				for (ItemInfo item : proposal.choices)
 				{
 					JsonObject current = proposal.before.getAsJsonObject();
-					javax.swing.JMenu candidate = new javax.swing.JMenu(item.name
+					JMenu candidate = new JMenu(item.name
 							+ (SlotPreferences.pin(current) == item.id ? " (pinned)" : ""));
 					candidate.putClientProperty("html.disable", true);
 					addSlotAlternativeAction(candidate, "Use alternative", () -> attempt(() ->
-							applyOwnedSelection(java.util.Collections.singletonMap(proposal, item), token)));
+							applyOwnedSelection(Collections.singletonMap(proposal, item), token)));
 					addSlotAlternativeAction(candidate, "Pin alternative", () -> attempt(() ->
 					{
 						if (!token.equals(session) || revision != draftRevision)
@@ -3472,7 +3517,7 @@ public final class StudioPanel extends PluginPanel
 
 	private static void addSlotAlternativeAction(JComponent menu, String label, Runnable action)
 	{
-		javax.swing.JMenuItem option = new javax.swing.JMenuItem(label);
+		JMenuItem option = new JMenuItem(label);
 		option.addActionListener(e -> action.run());
 		menu.add(option);
 	}
@@ -3696,35 +3741,35 @@ public final class StudioPanel extends PluginPanel
 			throw new IllegalArgumentException("Item details are still loading. Choose an exact Item ID or try again.");
 		if (key.equals("rp"))
 		{
-			if (info != null && !info.name.toLowerCase(java.util.Locale.ROOT).endsWith(" rune"))
+			if (info != null && !info.name.toLowerCase(Locale.ROOT).endsWith(" rune"))
 				throw new IllegalArgumentException("Rune pouch accepts runes only.");
 		}
-		if (key.equals("bp") && info != null && !info.name.toLowerCase(java.util.Locale.ROOT).contains("bolt")
+		if (key.equals("bp") && info != null && !info.name.toLowerCase(Locale.ROOT).contains("bolt")
 				&& !info.name.equalsIgnoreCase("Bolt rack"))
 			throw new IllegalArgumentException("Bolt pouch accepts bolts only.");
 		if (key.equals("qv") && info != null
-				&& !info.name.toLowerCase(java.util.Locale.ROOT).matches(".*(arrow|bolt)s?(?: ?\\(.*\\))?$"))
+				&& !info.name.toLowerCase(Locale.ROOT).matches(".*(arrow|bolt)s?(?: ?\\(.*\\))?$"))
 			throw new IllegalArgumentException("Quiver accepts arrows or bolts.");
 		if (key.equals("eq") && info != null && info.slot != index)
 			throw new IllegalArgumentException("This item belongs in a different Equipment slot.");
 	}
 
-	private javax.swing.JPopupMenu slotMenu(String key, int index)
+	private JPopupMenu slotMenu(String key, int index)
 	{
 		return slotMenu(key, index, false);
 	}
 
-	private javax.swing.JPopupMenu slotMenu(String key, int index, boolean shift)
+	private JPopupMenu slotMenu(String key, int index, boolean shift)
 	{
-		javax.swing.JPopupMenu menu = new javax.swing.JPopupMenu();
+		JPopupMenu menu = new JPopupMenu();
 		JsonElement current = get(key, index);
-		javax.swing.JMenuItem search = new javax.swing.JMenuItem("Update Slot from Search");
+		JMenuItem search = new JMenuItem("Update Slot from Search");
 		search.addActionListener(e -> editSlot(key, index));
 		menu.add(search);
 		if (SetupCodec.id(current) > 0)
 		{
 			int id = SetupCodec.id(current);
-			javax.swing.JMenuItem sources = new javax.swing.JMenuItem("Item sources on OSRS Wiki");
+			JMenuItem sources = new JMenuItem("Item sources on OSRS Wiki");
 			sources.addActionListener(e -> host.describe(id, item ->
 			{
 				if (!disposed)
@@ -3734,7 +3779,7 @@ public final class StudioPanel extends PluginPanel
 		}
 		if (!current.isJsonNull() && !key.equals("afi"))
 		{
-			javax.swing.JMenuItem required = new javax.swing.JMenuItem(
+			JMenuItem required = new JMenuItem(
 					SlotPreferences.required(current) ? "Unmark required" : "Mark required");
 			required.addActionListener(e -> attempt(() ->
 			{
@@ -3748,7 +3793,7 @@ public final class StudioPanel extends PluginPanel
 			menu.add(required);
 			if (current.getAsJsonObject().has(SlotPreferences.PIN) || current.getAsJsonObject().has(SlotPreferences.EXCLUDE))
 			{
-				javax.swing.JMenuItem reset = new javax.swing.JMenuItem("Reset alternative preferences");
+				JMenuItem reset = new JMenuItem("Reset alternative preferences");
 				reset.addActionListener(e -> attempt(() ->
 				{
 					JsonObject item = get(key, index).getAsJsonObject();
@@ -3761,7 +3806,7 @@ public final class StudioPanel extends PluginPanel
 		}
 		if (!key.equals("afi"))
 		{
-			javax.swing.JMenuItem capture = new javax.swing.JMenuItem("Update Slot from " + (key.equals("eq")
+			JMenuItem capture = new JMenuItem("Update Slot from " + (key.equals("eq")
 					? "Equipment"
 					: key.equals("inv")
 							? "Inventory"
@@ -3769,11 +3814,11 @@ public final class StudioPanel extends PluginPanel
 			capture.addActionListener(e -> updateSlotFromContainer(key, index));
 			menu.add(capture);
 		}
-		javax.swing.JMenuItem quantity = new javax.swing.JMenuItem("Set quantity");
+		JMenuItem quantity = new JMenuItem("Set quantity");
 		quantity.setEnabled(!current.isJsonNull() && SetupCodec.id(current) > 0);
 		quantity.addActionListener(e -> editQuantity(key, index));
 		menu.add(quantity);
-		javax.swing.JMenuItem fuzzy = new javax.swing.JMenuItem("Toggle Fuzzy");
+		JMenuItem fuzzy = new JMenuItem("Toggle Fuzzy");
 		fuzzy.setEnabled(!current.isJsonNull());
 		fuzzy.addActionListener(e -> attempt(() ->
 		{
@@ -3782,12 +3827,12 @@ public final class StudioPanel extends PluginPanel
 			changedSlot();
 		}));
 		menu.add(fuzzy);
-		javax.swing.JMenu stack = new javax.swing.JMenu("Stack comparison");
+		JMenu stack = new JMenu("Stack comparison");
 		stack.setEnabled(!current.isJsonNull() && !SetupCodec.unlimited(current));
 		for (LoadoutStudioConfig.StackRule rule : LoadoutStudioConfig.StackRule.values())
 		{
 			String value = rule.code;
-			javax.swing.JMenuItem option = new javax.swing.JMenuItem(rule.label);
+			JMenuItem option = new JMenuItem(rule.label);
 			option.addActionListener(e -> attempt(() ->
 			{
 				get(key, index).getAsJsonObject().addProperty("sc", value);
@@ -3796,7 +3841,7 @@ public final class StudioPanel extends PluginPanel
 			stack.add(option);
 		}
 		menu.add(stack);
-		javax.swing.JMenuItem remove = new javax.swing.JMenuItem("Remove Item from Slot");
+		JMenuItem remove = new JMenuItem("Remove Item from Slot");
 		remove.setEnabled(!current.isJsonNull());
 		remove.addActionListener(e ->
 		{
@@ -3807,11 +3852,11 @@ public final class StudioPanel extends PluginPanel
 		if (shift && SetupCodec.id(current) > 0)
 		{
 			menu.addSeparator();
-			javax.swing.JMenuItem allCurrent = new javax.swing.JMenuItem(
+			JMenuItem allCurrent = new JMenuItem(
 					"Update ALL slots from " + (key.equals("eq") ? "Equipment" : "Inventory"));
 			allCurrent.addActionListener(e -> attempt(() -> bulkFromContainer(key, index)));
 			menu.add(allCurrent);
-			javax.swing.JMenuItem allSearch = new javax.swing.JMenuItem("Update ALL slots from Search");
+			JMenuItem allSearch = new JMenuItem("Update ALL slots from Search");
 			allSearch.addActionListener(e -> attempt(() -> bulkFromSearch(key, index)));
 			menu.add(allSearch);
 		}
@@ -3895,7 +3940,7 @@ public final class StudioPanel extends PluginPanel
 		for (int i = 0; i < cells.size(); i++)
 			if (cells.get(i).getAsInt() == SetupCodec.id(before))
 			{
-				cells.set(i, new com.google.gson.JsonPrimitive(SetupCodec.id(after)));
+				cells.set(i, new JsonPrimitive(SetupCodec.id(after)));
 				break;
 			}
 	}
@@ -4135,7 +4180,7 @@ public final class StudioPanel extends PluginPanel
 		updateDifferenceBorders(builder);
 		spellbook.setBorder(highlighting() && next.contains("spellbook")
 				? BorderFactory.createLineBorder(highlightColor(), 2)
-				: javax.swing.UIManager.getBorder("ComboBox.border"));
+				: UIManager.getBorder("ComboBox.border"));
 	}
 
 	private void updateGearReadiness(Set<String> result)
@@ -4147,7 +4192,7 @@ public final class StudioPanel extends PluginPanel
 			gearReadiness.setToolTipText("Compared with your current local gear.");
 			return;
 		}
-		Map<String, Integer> counts = new java.util.LinkedHashMap<>();
+		Map<String, Integer> counts = new LinkedHashMap<>();
 		for (String key : result)
 		{
 			String group = key.startsWith("eq:")
@@ -4431,14 +4476,14 @@ public final class StudioPanel extends PluginPanel
 				refreshAlternatives();
 				return;
 			}
-			String date = java.time.Instant.ofEpochMilli(owned.observedAt).atZone(java.time.ZoneId.systemDefault())
-					.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss"));
+			String date = Instant.ofEpochMilli(owned.observedAt).atZone(ZoneId.systemDefault())
+					.format(DateTimeFormatter.ofPattern("HH:mm:ss"));
 			alternativeRows.add(info((owned.bankOpen
 					? "Bank observed now; available potion storage included"
 					: "Last Bank observation " + date)
 					+ ". Other storage is not included. Review requirements before replacing.", 4));
 			List<OwnedGear.Proposal> proposals = owned.alternatives(draft, host::defaultItem);
-			Map<OwnedGear.Proposal, JComboBox<ItemInfo>> choices = new java.util.LinkedHashMap<>();
+			Map<OwnedGear.Proposal, JComboBox<ItemInfo>> choices = new LinkedHashMap<>();
 			for (List<OwnedGear.Proposal> group : OwnedGear.grouped(proposals))
 			{
 				OwnedGear.Proposal proposal = group.get(0);
@@ -4470,7 +4515,7 @@ public final class StudioPanel extends PluginPanel
 					select.addItem(item);
 					itemCache.put(item.id, item);
 				}
-				select.setRenderer(new javax.swing.DefaultListCellRenderer()
+				select.setRenderer(new DefaultListCellRenderer()
 				{
 					@Override
 					public Component getListCellRendererComponent(JList<?> list, Object value, int index,
@@ -4521,7 +4566,7 @@ public final class StudioPanel extends PluginPanel
 				{
 					if (!token.equals(session))
 						throw new IllegalStateException("Another setup is open. Check its Bank alternatives.");
-					Map<OwnedGear.Proposal, ItemInfo> selected = new java.util.LinkedHashMap<>();
+					Map<OwnedGear.Proposal, ItemInfo> selected = new LinkedHashMap<>();
 					choices.forEach((proposal, select) ->
 					{
 						ItemInfo item = (ItemInfo) select.getSelectedItem();
@@ -4531,7 +4576,7 @@ public final class StudioPanel extends PluginPanel
 					applyOwnedSelection(selected, token);
 				}));
 				apply.setName("Use selected alternatives");
-				Set<JComboBox<ItemInfo>> selectors = new java.util.LinkedHashSet<>(choices.values());
+				Set<JComboBox<ItemInfo>> selectors = new LinkedHashSet<>(choices.values());
 				Runnable updateSelection = () ->
 				{
 					long selected = choices.values().stream().filter(box -> box.getSelectedIndex() > 0).count();
@@ -4543,7 +4588,7 @@ public final class StudioPanel extends PluginPanel
 				updateSelection.run();
 				alternativeRows.add(apply);
 			}
-			showAlternativesOnce(new java.util.HashSet<>(choices.values()).size());
+			showAlternativesOnce(new HashSet<>(choices.values()).size());
 			refreshAlternativeRows();
 		}, error ->
 		{
@@ -4610,7 +4655,7 @@ public final class StudioPanel extends PluginPanel
 						&& BankLayouts.items(draft).stream().noneMatch(item -> SetupCodec.id(item) == normal))
 					for (int pos = 0; pos < draft.getAsJsonArray("layout").size(); pos++)
 						if (draft.getAsJsonArray("layout").get(pos).getAsInt() == normal)
-							draft.getAsJsonArray("layout").set(pos, new com.google.gson.JsonPrimitive(divine));
+							draft.getAsJsonArray("layout").set(pos, new JsonPrimitive(divine));
 				rebuildDraftLayout();
 				markDirty();
 				renderBuilder();
@@ -4653,7 +4698,7 @@ public final class StudioPanel extends PluginPanel
 				if (BankLayouts.items(next).stream().noneMatch(item -> SetupCodec.id(item) == oldId))
 					for (int i = 0; i < next.getAsJsonArray("layout").size(); i++)
 						if (next.getAsJsonArray("layout").get(i).getAsInt() == oldId)
-							next.getAsJsonArray("layout").set(i, new com.google.gson.JsonPrimitive(newId));
+							next.getAsJsonArray("layout").set(i, new JsonPrimitive(newId));
 			}
 		next.add("layout", BankLayouts.generate(next, editorLayout, editorBottom));
 		SetupCodec.validate(next, false);
@@ -4776,7 +4821,7 @@ public final class StudioPanel extends PluginPanel
 		}
 	}
 
-	private void installLibraryTarget(javax.swing.JComponent component, String target)
+	private void installLibraryTarget(JComponent component, String target)
 	{
 		component.setTransferHandler(new LibraryDropHandler(target));
 	}
@@ -4786,21 +4831,21 @@ public final class StudioPanel extends PluginPanel
 		button.setTransferHandler(new LibraryDropHandler(target)
 		{
 			@Override
-			public int getSourceActions(javax.swing.JComponent source)
+			public int getSourceActions(JComponent source)
 			{
 				return MOVE;
 			}
 
 			@Override
-			protected Transferable createTransferable(javax.swing.JComponent source)
+			protected Transferable createTransferable(JComponent source)
 			{
 				String payload = libraryDragPayload(id);
 				return payload == null ? null : new StringSelection(payload);
 			}
 		});
-		java.awt.event.MouseAdapter drag = new java.awt.event.MouseAdapter()
+		MouseAdapter drag = new MouseAdapter()
 		{
-			private java.awt.Point start;
+			private Point start;
 			private boolean started;
 			@Override
 			public void mousePressed(MouseEvent event)
@@ -4831,7 +4876,7 @@ public final class StudioPanel extends PluginPanel
 		SetupLibrary.Entry entry = library.find(id);
 		if (entry == null)
 			return;
-		String query = search.getText().trim().toLowerCase(java.util.Locale.ROOT);
+		String query = search.getText().trim().toLowerCase(Locale.ROOT);
 		List<SetupLibrary.Entry> visible = new ArrayList<>();
 		for (SetupLibrary.Entry candidate : library.setups)
 			if (Objects.equals(candidate.section, entry.section) && candidate.archived == entry.archived
@@ -4846,7 +4891,7 @@ public final class StudioPanel extends PluginPanel
 		commit(next ->
 		{
 			sortLibraryEntries(next.setups);
-			java.util.Collections.swap(next.setups, next.setups.indexOf(next.find(id)),
+			Collections.swap(next.setups, next.setups.indexOf(next.find(id)),
 					next.setups.indexOf(next.find(other)));
 		});
 		libraryOrder = LoadoutStudioConfig.LibraryOrder.MANUAL;
@@ -4987,12 +5032,12 @@ public final class StudioPanel extends PluginPanel
 							if (SetupCodec.id(item) == old.id)
 							{
 								if (key.equals("rp")
-										&& !replacement.name.toLowerCase(java.util.Locale.ROOT).endsWith(" rune"))
+										&& !replacement.name.toLowerCase(Locale.ROOT).endsWith(" rune"))
 									throw new IllegalArgumentException("Rune Pouch replacements must be runes.");
 								if (key.equals("qv") && replacement.slot != 13)
 									throw new IllegalArgumentException("Quiver replacements must be arrows or bolts.");
 								if (key.equals("bp")
-										&& !replacement.name.toLowerCase(java.util.Locale.ROOT).contains("bolt")
+										&& !replacement.name.toLowerCase(Locale.ROOT).contains("bolt")
 										&& !replacement.name.equalsIgnoreCase("Bolt rack"))
 									throw new IllegalArgumentException("Bolt Pouch replacements must be bolts.");
 							}
@@ -5212,7 +5257,7 @@ public final class StudioPanel extends PluginPanel
 				if (issue.container.equals(slot.getClientProperty("slotContainer"))
 						&& Integer.valueOf(issue.index).equals(slot.getClientProperty("slotIndex")))
 				{
-					slot.scrollRectToVisible(new java.awt.Rectangle(slot.getSize()));
+					slot.scrollRectToVisible(new Rectangle(slot.getSize()));
 					slot.requestFocusInWindow();
 					return true;
 				}
@@ -5343,20 +5388,20 @@ public final class StudioPanel extends PluginPanel
 	{
 		attempt(StudioDiagnostics.Operation.IMPORT, () ->
 		{
-			List<net.runelite.client.util.Filepath> files = new net.runelite.client.util.Filepath.Chooser()
+			List<Filepath> files = new Filepath.Chooser()
 					.setIsOpen().setAcceptsFiles().setDialogTitle("Import setup file")
 					.addExtensionFilter("Setup files", "json", "txt", "csv")
 					.showDialog(this);
 			if (files.isEmpty())
 				return;
-			try (java.io.InputStream input = files.get(0).openInputStream())
+			try (InputStream input = files.get(0).openInputStream())
 			{
 				byte[] bytes = input.readNBytes(4 * 1024 * 1024 + 1);
 				if (bytes.length > 4 * 1024 * 1024)
 					throw new IllegalArgumentException("Select a setup file smaller than 4 MiB.");
-				importCode(new String(bytes, java.nio.charset.StandardCharsets.UTF_8).replaceFirst("^\uFEFF", ""));
+				importCode(new String(bytes, StandardCharsets.UTF_8).replaceFirst("^\uFEFF", ""));
 			}
-			catch (java.io.IOException error)
+			catch (IOException error)
 			{
 				throw new IllegalArgumentException("Could not read the selected setup file.", error);
 			}
@@ -5377,10 +5422,10 @@ public final class StudioPanel extends PluginPanel
 				{
 					SetupLibrary incoming = SetupLibrary.read(text, gson);
 					JPanel choices = vertical();
-					List<javax.swing.JCheckBox> selections = new ArrayList<>();
+					List<JCheckBox> selections = new ArrayList<>();
 					for (SetupLibrary.Entry entry : incoming.setups)
 					{
-						javax.swing.JCheckBox check = new javax.swing.JCheckBox(SetupCodec.name(entry.portable),
+						JCheckBox check = new JCheckBox(SetupCodec.name(entry.portable),
 								incoming.setups.size() == 1);
 						check.putClientProperty("html.disable", true);
 						selections.add(check);
@@ -5438,10 +5483,10 @@ public final class StudioPanel extends PluginPanel
 				confirmation.add(warningScroll);
 			}
 			JPanel setupChoices = vertical();
-			List<javax.swing.JCheckBox> checkboxes = new ArrayList<>();
+			List<JCheckBox> checkboxes = new ArrayList<>();
 			for (JsonObject item : imported)
 			{
-				javax.swing.JCheckBox check = new javax.swing.JCheckBox(SetupCodec.name(item), imported.size() == 1);
+				JCheckBox check = new JCheckBox(SetupCodec.name(item), imported.size() == 1);
 				check.putClientProperty("html.disable", true);
 				checkboxes.add(check);
 				setupChoices.add(check);
@@ -5526,7 +5571,7 @@ public final class StudioPanel extends PluginPanel
 	{
 		JOptionPane pane = new JOptionPane(diagnosticControls(), JOptionPane.PLAIN_MESSAGE, JOptionPane.DEFAULT_OPTION,
 				null, new Object[]{"Close"}, "Close");
-		javax.swing.JDialog dialog = pane.createDialog(this, "Loadout Studio diagnostics");
+		JDialog dialog = pane.createDialog(this, "Loadout Studio diagnostics");
 		dialog.setResizable(true);
 		dialog.setVisible(true);
 		dialog.dispose();
@@ -5799,7 +5844,7 @@ public final class StudioPanel extends PluginPanel
 		{
 			if (pages.getSelectedValue() != null && wikiPageTimer.isRunning())
 				fetchPage.run();
-		}, javax.swing.KeyStroke.getKeyStroke("ENTER"), JComponent.WHEN_FOCUSED);
+		}, KeyStroke.getKeyStroke("ENTER"), JComponent.WHEN_FOCUSED);
 
 		p.add(row(button("Refresh Wiki", () ->
 		{
@@ -5905,7 +5950,7 @@ public final class StudioPanel extends PluginPanel
 						item.addProperty("label", exact.name);
 						itemCache.put(exact.id, exact);
 						WikiParser.resolvedQuantity(item, exact.stackable);
-						if (key.equals("eq") && i == net.runelite.api.EquipmentInventorySlot.WEAPON.getSlotIdx())
+						if (key.equals("eq") && i == EquipmentInventorySlot.WEAPON.getSlotIdx())
 							weapon = exact;
 					}
 					else

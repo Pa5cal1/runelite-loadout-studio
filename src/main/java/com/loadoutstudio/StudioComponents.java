@@ -7,16 +7,24 @@ import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.Graphics;
+import javax.swing.AbstractButton;
 import javax.swing.BorderFactory;
+import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
+import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JMenu;
+import javax.swing.JMenuItem;
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
+import javax.swing.border.AbstractBorder;
 
 /** Component-local presentation; never changes global RuneLite defaults. */
 final class StudioComponents
@@ -29,7 +37,7 @@ final class StudioComponents
 	{
 	}
 
-	static void themeMenu(javax.swing.JPopupMenu menu)
+	static void themeMenu(JPopupMenu menu)
 	{
 		menu.setBackground(CONTROL);
 		menu.setBorder(BorderFactory.createLineBorder(OUTLINE));
@@ -38,21 +46,21 @@ final class StudioComponents
 			child.setFont(BODY_FONT);
 			child.setForeground(TEXT);
 			child.setBackground(CONTROL);
-			if (child instanceof javax.swing.JMenuItem)
+			if (child instanceof JMenuItem)
 			{
-				javax.swing.JMenuItem item = (javax.swing.JMenuItem) child;
+				JMenuItem item = (JMenuItem) child;
 				item.putClientProperty("html.disable", true);
 				item.setBorder(BorderFactory.createEmptyBorder(5, 8, 5, 8));
 			}
-			if (child instanceof javax.swing.JMenu)
-				themeMenu(((javax.swing.JMenu) child).getPopupMenu());
+			if (child instanceof JMenu)
+				themeMenu(((JMenu) child).getPopupMenu());
 		}
 	}
 
-	static javax.swing.JOptionPane confirmationPane(Component content, String action)
+	static JOptionPane confirmationPane(Component content, String action)
 	{
-		javax.swing.JOptionPane pane = new javax.swing.JOptionPane(content,
-				javax.swing.JOptionPane.PLAIN_MESSAGE, javax.swing.JOptionPane.OK_CANCEL_OPTION, null,
+		JOptionPane pane = new JOptionPane(content,
+				JOptionPane.PLAIN_MESSAGE, JOptionPane.OK_CANCEL_OPTION, null,
 				new Object[]{action, "Cancel"}, action);
 		applyTheme(pane);
 		pane.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(OUTLINE),
@@ -62,8 +70,8 @@ final class StudioComponents
 
 	static boolean confirm(Component owner, Component content, String title, String action)
 	{
-		javax.swing.JOptionPane pane = confirmationPane(content, action);
-		javax.swing.JDialog dialog = pane.createDialog(owner, title);
+		JOptionPane pane = confirmationPane(content, action);
+		JDialog dialog = pane.createDialog(owner, title);
 		try
 		{
 			dialog.setVisible(true);
@@ -93,9 +101,9 @@ final class StudioComponents
 			component.setFont(StudioTheme.CODE);
 			component.setBackground(CONTROL);
 		}
-		if (component instanceof javax.swing.AbstractButton)
+		if (component instanceof AbstractButton)
 		{
-			javax.swing.AbstractButton b = (javax.swing.AbstractButton) component;
+			AbstractButton b = (AbstractButton) component;
 			b.setBackground(CONTROL);
 			if (!(b instanceof JCheckBox))
 			{
@@ -128,7 +136,7 @@ final class StudioComponents
 			github.setContentAreaFilled(false);
 			github.setOpaque(false);
 			github.setFocusPainted(false);
-			github.setBorder(new javax.swing.border.AbstractBorder()
+			github.setBorder(new AbstractBorder()
 			{
 				@Override
 				public void paintBorder(Component c, Graphics graphics, int x, int y, int width, int height)
@@ -269,9 +277,9 @@ final class StudioComponents
 				applyTheme(child);
 	}
 
-	static javax.swing.DefaultListCellRenderer plainNames()
+	static DefaultListCellRenderer plainNames()
 	{
-		return new javax.swing.DefaultListCellRenderer()
+		return new DefaultListCellRenderer()
 		{
 			@Override
 			public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean selected,

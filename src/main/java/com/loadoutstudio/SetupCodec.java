@@ -6,16 +6,23 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonPrimitive;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.IntUnaryOperator;
 import net.runelite.api.EquipmentInventorySlot;
 import net.runelite.api.gameval.ItemID;
+import net.runelite.client.game.ItemVariationMapping;
 
 /** Portable data only. Never reads or modifies another plugin's configuration. */
 public final class SetupCodec
@@ -108,7 +115,7 @@ public final class SetupCodec
 
 	public static int parseQuantity(String text)
 	{
-		String value = text.trim().toLowerCase(java.util.Locale.ROOT).replace(",", "");
+		String value = text.trim().toLowerCase(Locale.ROOT).replace(",", "");
 		if (!value.matches("[0-9]+(?:\\.[0-9]+)?k?"))
 			throw new IllegalArgumentException("Enter a whole quantity, for example 15000 or 16k.");
 		BigDecimal result = new BigDecimal(value.replace("k", ""));
@@ -174,7 +181,7 @@ public final class SetupCodec
 			{
 				input = parse(trimmed);
 			}
-			catch (com.google.gson.JsonParseException ex)
+			catch (JsonParseException ex)
 			{
 				throw new IllegalArgumentException("Invalid JSON. Copy the complete export and try again.");
 			}
@@ -358,9 +365,9 @@ public final class SetupCodec
 			slots.set(jawSlot, JsonNull.INSTANCE);
 	}
 
-	static java.util.Set<Integer> normalizeWornLayout(JsonArray layout, Collection<Integer> itemIds)
+	static Set<Integer> normalizeWornLayout(JsonArray layout, Collection<Integer> itemIds)
 	{
-		java.util.Set<Integer> replaced = new java.util.LinkedHashSet<>();
+		Set<Integer> replaced = new LinkedHashSet<>();
 		for (int worn : itemIds)
 		{
 			int bank = EquipmentVariants.wornBase(worn);
@@ -457,7 +464,7 @@ public final class SetupCodec
 			throw new IllegalArgumentException("Invalid attack option.");
 		if (!p.has("layout") || !p.get("layout").isJsonArray() || p.getAsJsonArray("layout").size() > 8192)
 			throw new IllegalArgumentException("Missing or excessive Bank layout.");
-		java.util.Set<Integer> layoutIds = new java.util.HashSet<>();
+		Set<Integer> layoutIds = new HashSet<>();
 		JsonArray layout = p.getAsJsonArray("layout");
 		for (JsonElement position : layout)
 		{
@@ -471,7 +478,7 @@ public final class SetupCodec
 			if (!completeImportedLayout)
 				throw new IllegalArgumentException("The Bank layout is missing setup items.");
 			// External layouts may use different item IDs than the saved equipment.
-			java.util.Set<Integer> missing = new java.util.LinkedHashSet<>(ids);
+			Set<Integer> missing = new LinkedHashSet<>(ids);
 			missing.removeAll(layoutIds);
 			missing.removeAll(normalizeWornLayout(layout, ids));
 			if (layout.size() + missing.size() > 8192)
@@ -662,7 +669,7 @@ public final class SetupCodec
 		return bank(p, legacy, id -> id);
 	}
 
-	public String bank(JsonObject original, boolean legacy, java.util.function.IntUnaryOperator canonical)
+	public String bank(JsonObject original, boolean legacy, IntUnaryOperator canonical)
 	{
 		JsonObject p = original.deepCopy();
 		for (JsonElement item : BankLayouts.items(p))
@@ -681,7 +688,7 @@ public final class SetupCodec
 					int real = canonical.applyAsInt(integer(cells.get(i)));
 					if (real < 1)
 						throw new IllegalArgumentException("Invalid canonical Bank layout item.");
-					cells.set(i, new com.google.gson.JsonPrimitive(real));
+					cells.set(i, new JsonPrimitive(real));
 				}
 		JsonObject s = setup(p);
 		String name = name(p).replaceAll("[<>/:,\"\\r\\n]", " ").replaceAll("\\s+", " ").trim();
@@ -731,13 +738,13 @@ public final class SetupCodec
 		return out.toString();
 	}
 
-	String mobileBank(JsonObject portable, java.util.function.IntUnaryOperator canonical)
+	String mobileBank(JsonObject portable, IntUnaryOperator canonical)
 	{
 		JsonArray layout = portable.getAsJsonArray("layout");
 		if (layout == null || layout.size() > 8192)
 			throw new IllegalArgumentException("Invalid Bank layout.");
 		Map<Integer, Integer> positions = new LinkedHashMap<>();
-		java.util.Set<Integer> placed = new java.util.HashSet<>();
+		Set<Integer> placed = new HashSet<>();
 		int nextPosition = 0;
 		for (int position = 0; position < layout.size(); position++)
 		{
@@ -764,7 +771,7 @@ public final class SetupCodec
 		return code.toString();
 	}
 
-	private static int mobileBankItemId(int id, java.util.function.IntUnaryOperator canonical)
+	private static int mobileBankItemId(int id, IntUnaryOperator canonical)
 	{
 		if (id < 1)
 			throw new IllegalArgumentException("Resolve every Item ID before Bank Tag export.");
@@ -783,7 +790,7 @@ public final class SetupCodec
 			throw new IllegalArgumentException("Resolve every Item ID before Bank Tag export.");
 		boolean fuzzy = e.getAsJsonObject().has("f") && e.getAsJsonObject().get("f").getAsBoolean();
 		if (fuzzy)
-			id = net.runelite.client.game.ItemVariationMapping.map(id);
+			id = ItemVariationMapping.map(id);
 		tags.put(id, tags.getOrDefault(id, false) || fuzzy);
 	}
 
@@ -841,7 +848,7 @@ public final class SetupCodec
 		}
 		JsonObject p = blank(name.trim().substring(0, Math.min(50, name.trim().length()))), s = setup(p);
 		JsonArray layout = new JsonArray();
-		java.util.Set<Integer> seen = new java.util.HashSet<>();
+		Set<Integer> seen = new HashSet<>();
 		for (int[] pair : pairs)
 		{
 			if (pair[0] < 0 || pair[0] > 8191 || pair[1] < 1 || !seen.add(pair[0]))
@@ -856,7 +863,7 @@ public final class SetupCodec
 			boolean placed = false;
 			if (tag.getValue())
 				for (int[] pair : pairs)
-					if (net.runelite.client.game.ItemVariationMapping.map(pair[1]) == tag.getKey())
+					if (ItemVariationMapping.map(pair[1]) == tag.getKey())
 					{
 						planned.put(pair[1], true);
 						placed = true;

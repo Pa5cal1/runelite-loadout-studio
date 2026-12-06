@@ -7,12 +7,14 @@ import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -224,8 +226,8 @@ public final class WikiParser
 		return false;
 	}
 
-	private static final java.util.regex.Pattern LINK =
-			java.util.regex.Pattern.compile("\\[\\[([^\\]|#]*)(#[^\\]|]*)?(?:\\|[^\\]]*)?]]");
+	private static final Pattern LINK =
+			Pattern.compile("\\[\\[([^\\]|#]*)(#[^\\]|]*)?(?:\\|[^\\]]*)?]]");
 
 	private static String linkTargets(String text)
 	{
@@ -234,7 +236,7 @@ public final class WikiParser
 		{
 			String target = match.group(1) + (match.group(2) == null ? "" : match.group(2));
 			String alias = ItemCatalogue.normalize(target);
-			return java.util.regex.Matcher.quoteReplacement(
+			return Matcher.quoteReplacement(
 					match.group(2) != null && alias.indexOf('#') < 0 ? alias : match.group(1));
 		});
 	}
@@ -274,7 +276,7 @@ public final class WikiParser
 				i++;
 			}
 		}
-		result.sort(java.util.Comparator.comparingInt(n -> n.start));
+		result.sort(Comparator.comparingInt(n -> n.start));
 		return result;
 	}
 
@@ -388,7 +390,7 @@ public final class WikiParser
 		JsonElement shield = eq.get(5);
 		if (shield == null || shield.isJsonNull())
 			return;
-		java.util.Set<String> options = new LinkedHashSet<>();
+		Set<String> options = new LinkedHashSet<>();
 		JsonObject item = shield.getAsJsonObject();
 		if (item.has("label"))
 			options.add(item.get("label").getAsString());
@@ -788,7 +790,7 @@ public final class WikiParser
 					if (!keys[i].isEmpty())
 					{
 						JsonArray choices = new JsonArray();
-						java.util.Set<String> names = new LinkedHashSet<>();
+						Set<String> names = new LinkedHashSet<>();
 						boolean hasRecommendation = false;
 						for (String parameter : i == 3 ? new String[]{"weapon", "2h"} : new String[]{keys[i]})
 							for (int rank = 1; rank <= 10; rank++)
@@ -815,7 +817,7 @@ public final class WikiParser
 						setup.getAsJsonArray("eq").set(i, item);
 						populated++;
 					}
-				java.util.Set<String> special = new LinkedHashSet<>();
+				Set<String> special = new LinkedHashSet<>();
 				for (int rank = 1; rank <= 10; rank++)
 				{
 					String value = table.fields.get("special" + rank);
@@ -842,7 +844,7 @@ public final class WikiParser
 	 * Item names of one ranked value. Only " + " between components marks a combination, whose first component
 	 * represents the slot; read the linked source for the full combination.
 	 */
-	private static void recommendedNames(String value, java.util.Set<String> names)
+	private static void recommendedNames(String value, Set<String> names)
 	{
 		String source = mask(value);
 		List<Node> nested = nodes(source);

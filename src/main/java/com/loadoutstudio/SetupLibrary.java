@@ -2,6 +2,7 @@
 package com.loadoutstudio;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -82,13 +83,13 @@ public final class SetupLibrary
 	{
 		if (text == null || text.isEmpty())
 			return new SetupLibrary();
-		com.google.gson.JsonElement raw = new SetupCodec(gson).parse(text);
+		JsonElement raw = new SetupCodec(gson).parse(text);
 		if (raw == null || !raw.isJsonObject())
 			throw new IllegalArgumentException("Invalid library.");
-		com.google.gson.JsonElement records = raw.getAsJsonObject().get("setups");
+		JsonElement records = raw.getAsJsonObject().get("setups");
 		if (records == null || !records.isJsonArray())
 			throw new IllegalArgumentException("Invalid saved setups.");
-		for (com.google.gson.JsonElement record : records.getAsJsonArray())
+		for (JsonElement record : records.getAsJsonArray())
 		{
 			if (!record.isJsonObject())
 				throw new IllegalArgumentException("Invalid saved setup.");

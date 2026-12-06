@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 package com.loadoutstudio;
-import static org.junit.Assert.*;
 import static net.runelite.api.gameval.ItemID.*;
+import static org.junit.Assert.*;
 
+import java.util.Arrays;
 import net.runelite.api.EquipmentInventorySlot;
 import org.junit.Test;
 public class DpsVoidTest
@@ -10,7 +11,7 @@ public class DpsVoidTest
 	private static int[] gear(int helm, int top, int robe, int gloves)
 	{
 		int[] items = new int[14];
-		java.util.Arrays.fill(items, -1);
+		Arrays.fill(items, -1);
 		items[EquipmentInventorySlot.HEAD.getSlotIdx()] = helm;
 		items[EquipmentInventorySlot.BODY.getSlotIdx()] = top;
 		items[EquipmentInventorySlot.LEGS.getSlotIdx()] = robe;

@@ -3,21 +3,24 @@ package com.loadoutstudio;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.LayoutManager2;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import javax.swing.JButton;
-import javax.swing.JComboBox;
 import javax.swing.JCheckBox;
+import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
@@ -54,7 +57,7 @@ public class DpsPanelTest
 			{
 			});
 			DpsAttackMode rapid = DpsAttackMode.fromTooltip("(Rapid)<br>(Standard)<br>(Ranged XP)");
-			panel.openNpc(new DpsNpc(DpsTarget.forNpc(net.runelite.api.gameval.NpcID.SLAYER_ABYSSAL)), setup, new int[]{99, 99, 99, 99}, rapid);
+			panel.openNpc(new DpsNpc(DpsTarget.forNpc(NpcID.SLAYER_ABYSSAL)), setup, new int[]{99, 99, 99, 99}, rapid);
 			JButton source = (JButton) OwnedGearPanelTest.find(panel, "dpsGearSource");
 			JTextArea notice = (JTextArea) OwnedGearPanelTest.find(panel, "dpsGearNotice");
 			assertEquals("Change gear source…", source.getText());
@@ -90,7 +93,7 @@ public class DpsPanelTest
 			JsonObject worn = quiver.deepCopy();
 			SetupCodec.setup(quiver).getAsJsonArray("qv").set(0, SetupCodec.item(ItemID.DRAGON_ARROW, 100));
 			SetupCodec.setup(worn).getAsJsonArray("eq").set(13, SetupCodec.item(ItemID.DRAGON_ARROW, 100));
-			panel.openNpc(new DpsNpc(DpsTarget.forNpc(net.runelite.api.gameval.NpcID.SLAYER_ABYSSAL)), quiver, new int[]{99, 99, 99, 99},
+			panel.openNpc(new DpsNpc(DpsTarget.forNpc(NpcID.SLAYER_ABYSSAL)), quiver, new int[]{99, 99, 99, 99},
 					DpsAttackMode.fromTooltip("(Rapid)<br>(Standard)<br>(Ranged XP)"));
 			JCheckBox useQuiver = (JCheckBox) OwnedGearPanelTest.find(panel, "Use saved quiver ammo");
 			assertTrue(useQuiver.isSelected());
@@ -177,7 +180,7 @@ public class DpsPanelTest
 			SetupCodec.setup(setup).getAsJsonArray("eq").set(13, SetupCodec.item(ItemID.XBOWS_CROSSBOW_BOLTS_RUNITE, 1));
 			DpsAttackMode rapid = DpsAttackMode.fromTooltip("(Rapid)<br>(Heavy)<br>(Ranged XP)");
 			int[] levels = {99, 99, 99, 99};
-			panel.openNpc(new DpsNpc(DpsTarget.forNpc(net.runelite.api.gameval.NpcID.SLAYER_ABYSSAL)), setup, levels, rapid);
+			panel.openNpc(new DpsNpc(DpsTarget.forNpc(NpcID.SLAYER_ABYSSAL)), setup, levels, rapid);
 			Container comparison = OwnedGearPanelTest.find(panel, "comparisonNames").getParent();
 			Runnable showComparison = () -> panel.showComparison(panel.comparisonVersion(),
 					"First → Second", "", "", "Items and quantities match.");
@@ -230,8 +233,8 @@ public class DpsPanelTest
 				SetupCodec.setup(setup).getAsJsonArray("eq").set(13,
 						SetupCodec.item(ItemID.XBOWS_CROSSBOW_BOLTS_RUNITE, 1));
 				DpsAttackMode rapid = DpsAttackMode.fromTooltip("(Rapid)<br>(Heavy)<br>(Ranged XP)");
-				DpsNpc first = new DpsNpc(DpsTarget.forNpc(net.runelite.api.gameval.NpcID.SLAYER_ABYSSAL));
-				DpsNpc current = new DpsNpc(DpsTarget.forNpc(net.runelite.api.gameval.NpcID.SLAYER_ABYSSAL));
+				DpsNpc first = new DpsNpc(DpsTarget.forNpc(NpcID.SLAYER_ABYSSAL));
+				DpsNpc current = new DpsNpc(DpsTarget.forNpc(NpcID.SLAYER_ABYSSAL));
 				int[] levels = {99, 99, 99, 99};
 				panel.openNpcDps(first, setup, levels, rapid);
 				panel.openNpcDps(current, setup, levels, rapid);
@@ -286,7 +289,7 @@ public class DpsPanelTest
 				SetupCodec.setup(setup).getAsJsonArray("eq").set(3, SetupCodec.item(ItemID.XBOWS_CROSSBOW_RUNITE, 1));
 				SetupCodec.setup(setup).getAsJsonArray("eq").set(13,
 						SetupCodec.item(ItemID.XBOWS_CROSSBOW_BOLTS_RUNITE, 1));
-				DpsNpc preset = new DpsNpc(DpsTarget.forNpc(net.runelite.api.gameval.NpcID.SLAYER_ABYSSAL));
+				DpsNpc preset = new DpsNpc(DpsTarget.forNpc(NpcID.SLAYER_ABYSSAL));
 				DpsAttackMode rapid = DpsAttackMode.fromTooltip("(Rapid)<br>(Heavy)<br>(Ranged XP)");
 				panel.openNpcDps(preset, setup, new int[]{99, 99, 99, 99}, rapid);
 				JComboBox<?> style = (JComboBox<?>) OptimizationLayoutTest.find(panel, "dpsStyle");
@@ -299,7 +302,7 @@ public class DpsPanelTest
 				assertSame(preset, published[0].trackedNpc);
 				JCheckBox quiver = (JCheckBox) OptimizationLayoutTest.find(panel, "dpsUseSavedQuiver");
 				JsonObject quiverOnly = setup.deepCopy();
-				SetupCodec.setup(quiverOnly).getAsJsonArray("eq").set(13, com.google.gson.JsonNull.INSTANCE);
+				SetupCodec.setup(quiverOnly).getAsJsonArray("eq").set(13, JsonNull.INSTANCE);
 				SetupCodec.setup(quiverOnly).getAsJsonArray("qv").set(0,
 						SetupCodec.item(ItemID.XBOWS_CROSSBOW_BOLTS_RUNITE, 1));
 				panel.openNpcDps(preset, quiverOnly, new int[]{99, 99, 99, 99}, rapid);
@@ -354,7 +357,7 @@ public class DpsPanelTest
 				public void dpsNpcs(String query, Consumer<List<DpsNpc>> callback)
 				{
 					callback.accept(List.of(chicken, otherChicken).stream().filter(npc -> npc.matches(query))
-							.collect(java.util.stream.Collectors.toList()));
+							.collect(Collectors.toList()));
 				}
 			};
 			StudioPanel panel = new StudioPanel(host, RuneLiteAPI.GSON);
@@ -461,7 +464,7 @@ public class DpsPanelTest
 				assertEquals("80", ((JTextField) OptimizationLayoutTest.find(panel, "dpsAttack")).getText());
 				assertEquals("81", ((JTextField) OptimizationLayoutTest.find(panel, "dpsStrength")).getText());
 				assertEquals("223", ((JTextField) OptimizationLayoutTest.find(panel, "dpsDefence")).getText());
-				DpsTarget cow = DpsTarget.forNpc(net.runelite.api.gameval.NpcID.COW2);
+				DpsTarget cow = DpsTarget.forNpc(NpcID.COW2);
 				assertEquals("Cow (2)", cow.name);
 				openNpc(panel, cow, "Cow", setup, new int[]{80, 81, 82, 83}, CombatEstimate.Style.SLASH);
 				assertEquals(cow, ((DpsNpc) presets.getSelectedItem()).profile);
@@ -498,7 +501,7 @@ public class DpsPanelTest
 		{
 			DpsOverlay.Result[] overlay = {null};
 			int[] worn = new int[14];
-			java.util.Arrays.fill(worn, -1);
+			Arrays.fill(worn, -1);
 			worn[3] = 4151;
 			PanelTest.FakeHost host = new PanelTest.FakeHost()
 			{
@@ -530,8 +533,8 @@ public class DpsPanelTest
 				JsonObject setup = SetupCodec.blank("Task gear");
 				SetupCodec.setup(setup).getAsJsonArray("eq").set(3, SetupCodec.item(4151, 1));
 				SetupCodec.setup(setup).getAsJsonArray("eq").set(0,
-						SetupCodec.item(net.runelite.api.gameval.ItemID.SLAYER_HELM, 1));
-				openNpc(panel, DpsTarget.forNpc(net.runelite.api.gameval.NpcID.SLAYER_ABYSSAL), "Abyssal demon", setup, new int[]{99, 99, 99, 99}, CombatEstimate.Style.STAB);
+						SetupCodec.item(ItemID.SLAYER_HELM, 1));
+				openNpc(panel, DpsTarget.forNpc(NpcID.SLAYER_ABYSSAL), "Abyssal demon", setup, new int[]{99, 99, 99, 99}, CombatEstimate.Style.STAB);
 				JLabel accuracy = (JLabel) OptimizationLayoutTest.find(panel, "dpsAccuracy");
 				JLabel timing = (JLabel) OptimizationLayoutTest.find(panel, "dpsKillTime");
 				assertTrue(accuracy.getText().contains("Max hit 24"));
@@ -552,7 +555,7 @@ public class DpsPanelTest
 				set(panel, "dpsAttack", "");
 				org.junit.Assert.assertNull(overlay[0]);
 				openNpc(panel, DpsTarget.forNpc(8059), "Vorkath", setup, new int[]{99, 99, 99, 99}, CombatEstimate.Style.STAB);
-				assertEquals(net.runelite.api.gameval.ItemID.VORKATHPET, overlay[0].petItemId);
+				assertEquals(ItemID.VORKATHPET, overlay[0].petItemId);
 			}
 			finally
 			{

@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import javax.swing.JButton;
 import javax.swing.JList;
 import javax.swing.JTabbedPane;
@@ -28,7 +29,7 @@ public class WikiPagePanelTest
 		final List<BiConsumer<String, String>> replies = new ArrayList<>();
 		final List<Integer> described = new ArrayList<>();
 		@Override
-		public void describe(int id, java.util.function.Consumer<StudioPanel.ItemInfo> callback)
+		public void describe(int id, Consumer<StudioPanel.ItemInfo> callback)
 		{
 			described.add(id);
 			super.describe(id, callback);
@@ -180,11 +181,11 @@ public class WikiPagePanelTest
 	public void wikiChoiceWaitsForCatalogueAndIgnoresLateResultAfterAnotherDraft() throws Exception
 	{
 		System.setProperty("java.awt.headless", "true");
-		java.util.List<java.util.function.Consumer<String>> ready = new ArrayList<>();
+		List<Consumer<String>> ready = new ArrayList<>();
 		PanelTest.FakeHost host = new PanelTest.FakeHost()
 		{
 			@Override
-			public void whenItemsReady(java.util.function.Consumer<String> callback)
+			public void whenItemsReady(Consumer<String> callback)
 			{
 				ready.add(callback);
 			}

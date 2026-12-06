@@ -12,6 +12,7 @@ import com.google.gson.JsonObject;
 import java.util.ArrayList;
 import java.util.List;
 import javax.swing.JButton;
+import javax.swing.JComboBox;
 import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JTextArea;
@@ -181,7 +182,7 @@ public class ImportExportFormatTest
 					OwnedGearPanelTest.click(panel, "setupExport");
 					for (int format : new int[]{0, 3})
 					{
-						((javax.swing.JComboBox<?>) OwnedGearPanelTest.find(panel, "exportFormat"))
+						((JComboBox<?>) OwnedGearPanelTest.find(panel, "exportFormat"))
 								.setSelectedIndex(format);
 						String code = ((JTextArea) OwnedGearPanelTest.find(panel, "exportCode")).getText();
 						JsonObject setup = SetupCodec.setup(codec.parse(code).getAsJsonObject());

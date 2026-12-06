@@ -3,13 +3,20 @@ package com.loadoutstudio;
 
 import static net.runelite.api.gameval.ItemID.*;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import net.runelite.api.gameval.ItemID;
 
 /** Searchable real item names, excluding bank placeholders and noted copies. */
 final class ItemCatalogue
@@ -76,33 +83,33 @@ final class ItemCatalogue
 	private final Map<Integer, StudioPanel.ItemInfo> items = new ConcurrentHashMap<>();
 	private final Map<Integer, Integer> quality = new ConcurrentHashMap<>();
 	private final Map<Integer, Integer> bankIds = new ConcurrentHashMap<>();
-	private final java.util.Set<Integer> definitions = ConcurrentHashMap.newKeySet();
+	private final Set<Integer> definitions = ConcurrentHashMap.newKeySet();
 	private volatile boolean ready;
 	private static int preferred(String name)
 	{
 		switch (name.toLowerCase(Locale.ROOT))
 		{
 			case "ultor ring":
-				return net.runelite.api.gameval.ItemID.ULTOR_RING;
+				return ItemID.ULTOR_RING;
 			case "venator ring":
-				return net.runelite.api.gameval.ItemID.VENATOR_RING;
+				return ItemID.VENATOR_RING;
 			case "magus ring":
-				return net.runelite.api.gameval.ItemID.MAGUS_RING;
+				return ItemID.MAGUS_RING;
 			case "bellator ring":
-				return net.runelite.api.gameval.ItemID.BELLATOR_RING;
+				return ItemID.BELLATOR_RING;
 			case "void knight top":
 			case "void top":
-				return net.runelite.api.gameval.ItemID.PEST_VOID_KNIGHT_TOP;
+				return ItemID.PEST_VOID_KNIGHT_TOP;
 			case "elite void top":
-				return net.runelite.api.gameval.ItemID.ELITE_VOID_KNIGHT_TOP;
+				return ItemID.ELITE_VOID_KNIGHT_TOP;
 			case "elite void robe":
-				return net.runelite.api.gameval.ItemID.ELITE_VOID_KNIGHT_ROBES;
+				return ItemID.ELITE_VOID_KNIGHT_ROBES;
 			case "rune pouch":
-				return net.runelite.api.gameval.ItemID.BH_RUNE_POUCH;
+				return ItemID.BH_RUNE_POUCH;
 			case "divine rune pouch":
-				return net.runelite.api.gameval.ItemID.DIVINE_RUNE_POUCH;
+				return ItemID.DIVINE_RUNE_POUCH;
 			case "dizana's quiver":
-				return net.runelite.api.gameval.ItemID.DIZANAS_QUIVER_CHARGED;
+				return ItemID.DIZANAS_QUIVER_CHARGED;
 			default:
 				return -1;
 		}
@@ -112,12 +119,12 @@ final class ItemCatalogue
 	{
 		if (id > 0 && membersName != null && !membersName.trim().isEmpty() && !membersName.equalsIgnoreCase("null"))
 			definitions.add(id);
-		if (id < 1 || id == net.runelite.api.gameval.ItemID.BETA_ITEM_2
-				|| id == net.runelite.api.gameval.ItemID.BETA_ITEM_3
-				|| id == net.runelite.api.gameval.ItemID.BETA_ITEM_4
-				|| id == net.runelite.api.gameval.ItemID.BETA_ITEM_5
-				|| id == net.runelite.api.gameval.ItemID.BR_ULTOR_RING
-				|| id == net.runelite.api.gameval.ItemID.BR_MAGUS_RING || noteTemplate != -1
+		if (id < 1 || id == ItemID.BETA_ITEM_2
+				|| id == ItemID.BETA_ITEM_3
+				|| id == ItemID.BETA_ITEM_4
+				|| id == ItemID.BETA_ITEM_5
+				|| id == ItemID.BR_ULTOR_RING
+				|| id == ItemID.BR_MAGUS_RING || noteTemplate != -1
 				|| placeholderTemplate != -1 || membersName == null || membersName.trim().isEmpty()
 				|| membersName.equalsIgnoreCase("null"))
 			return;
@@ -140,15 +147,15 @@ final class ItemCatalogue
 		ready = true;
 	}
 
-	String exportError(com.google.gson.JsonObject portable)
+	String exportError(JsonObject portable)
 	{
 		if (!ready)
 			return "Game item definitions are still loading. Wait for the login screen before exporting to another plugin.";
-		java.util.Set<Integer> ids = new java.util.LinkedHashSet<>();
-		for (com.google.gson.JsonElement item : BankLayouts.items(portable))
+		Set<Integer> ids = new LinkedHashSet<>();
+		for (JsonElement item : BankLayouts.items(portable))
 			if (SetupCodec.id(item) > 0)
 				ids.add(SetupCodec.id(item));
-		for (com.google.gson.JsonElement item : portable.getAsJsonArray("layout"))
+		for (JsonElement item : portable.getAsJsonArray("layout"))
 			if (item.getAsInt() > 0)
 				ids.add(item.getAsInt());
 		for (int id : ids)
@@ -184,11 +191,11 @@ final class ItemCatalogue
 
 	static int legacyRingId(int id, String name)
 	{
-		if (id == net.runelite.api.gameval.ItemID.BETA_ITEM_2 || id == net.runelite.api.gameval.ItemID.BETA_ITEM_3
-				|| id == net.runelite.api.gameval.ItemID.BETA_ITEM_4
-				|| id == net.runelite.api.gameval.ItemID.BETA_ITEM_5
-				|| id == net.runelite.api.gameval.ItemID.BR_ULTOR_RING
-				|| id == net.runelite.api.gameval.ItemID.BR_MAGUS_RING)
+		if (id == ItemID.BETA_ITEM_2 || id == ItemID.BETA_ITEM_3
+				|| id == ItemID.BETA_ITEM_4
+				|| id == ItemID.BETA_ITEM_5
+				|| id == ItemID.BR_ULTOR_RING
+				|| id == ItemID.BR_MAGUS_RING)
 		{
 			String key = name.toLowerCase(Locale.ROOT);
 			if (key.equals("ultor ring") || key.equals("magus ring") || key.equals("bellator ring")
@@ -245,14 +252,14 @@ final class ItemCatalogue
 				first = item;
 		if (first == null)
 		{
-			java.util.regex.Pattern doses = java.util.regex.Pattern.compile(
-					"(?i)^" + java.util.regex.Pattern.quote(base) + "\\s*\\(([0-9]{1,2})\\)$");
+			Pattern doses = Pattern.compile(
+					"(?i)^" + Pattern.quote(base) + "\\s*\\(([0-9]{1,2})\\)$");
 			int dose = -1;
 			for (StudioPanel.ItemInfo item : items.values())
 			{
 				if (AutomaticItemExclusions.avoidDefault(item.id))
 					continue;
-				java.util.regex.Matcher m = doses.matcher(item.name);
+				Matcher m = doses.matcher(item.name);
 				if (m.matches())
 				{
 					int candidate = Integer.parseInt(m.group(1));

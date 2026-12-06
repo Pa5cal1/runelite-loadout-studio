@@ -1,15 +1,38 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 package com.loadoutstudio;
 
+import com.google.gson.Gson;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.IntSupplier;
+import java.util.stream.Collectors;
 import okhttp3.Call;
 import okhttp3.Callback;
 import okhttp3.HttpUrl;
@@ -21,21 +44,21 @@ import okio.Buffer;
 /** Public Wiki text only; no player state is transmitted. */
 public final class WikiClient
 {
-	private final com.google.gson.Gson gson;
+	private final Gson gson;
 	private final OkHttpClient http;
 	private final Set<Call> pending = ConcurrentHashMap.newKeySet();
-	private final java.util.concurrent.ScheduledExecutorService scheduler = java.util.concurrent.Executors
+	private final ScheduledExecutorService scheduler = Executors
 			.newSingleThreadScheduledExecutor(r ->
 			{
 				Thread t = new Thread(r, "loadout-wiki-on-demand");
 				t.setDaemon(true);
 				return t;
 			});
-	private final java.util.Map<String, CacheEntry> cache = new java.util.LinkedHashMap<>(16, 0.75f, true);
-	private final java.util.Map<String, java.util.List<String>> cacheTitles = new java.util.HashMap<>();
-	private final java.util.Map<String, Job> jobs = new java.util.HashMap<>();
-	private final java.util.ArrayDeque<Job> queue = new java.util.ArrayDeque<>();
-	private java.util.concurrent.ScheduledFuture<?> scheduled;
+	private final Map<String, CacheEntry> cache = new LinkedHashMap<>(16, 0.75f, true);
+	private final Map<String, List<String>> cacheTitles = new HashMap<>();
+	private final Map<String, Job> jobs = new HashMap<>();
+	private final ArrayDeque<Job> queue = new ArrayDeque<>();
+	private ScheduledFuture<?> scheduled;
 	private final long interval;
 	private final Limits limits;
 	private boolean busy;
@@ -51,7 +74,7 @@ public final class WikiClient
 		void save(String data) throws IOException;
 	}
 	private final Store store;
-	private java.util.function.IntSupplier refreshDays = () -> 0;
+	private IntSupplier refreshDays = () -> 0;
 	private boolean cacheLoaded;
 	private volatile String cacheWarning = "";
 	private static final class CacheEntry
@@ -89,8 +112,8 @@ public final class WikiClient
 		final int limit;
 		final long ttl;
 		final boolean refresh;
-		final java.util.List<BiConsumer<Reply, String>> callbacks = new java.util.ArrayList<>();
-		final java.util.List<Ticket> tickets = new java.util.ArrayList<>();
+		final List<BiConsumer<Reply, String>> callbacks = new ArrayList<>();
+		final List<Ticket> tickets = new ArrayList<>();
 		Job(String url, int limit, long ttl, boolean refresh)
 		{
 			this.url = url;
@@ -122,7 +145,7 @@ public final class WikiClient
 	 */
 	static final class Limits
 	{
-		private final java.util.ArrayDeque<Long> starts = new java.util.ArrayDeque<>();
+		private final ArrayDeque<Long> starts = new ArrayDeque<>();
 		private long nextRequest, cooldown;
 
 		synchronized long cooldownUntil()
@@ -151,29 +174,29 @@ public final class WikiClient
 			nextRequest = now + interval;
 		}
 	}
-	public WikiClient(OkHttpClient injected, com.google.gson.Gson gson)
+	public WikiClient(OkHttpClient injected, Gson gson)
 	{
 		this(injected, gson, 2000, null);
 	}
 
-	WikiClient(OkHttpClient injected, com.google.gson.Gson gson, long interval)
+	WikiClient(OkHttpClient injected, Gson gson, long interval)
 	{
 		this(injected, gson, interval, null);
 	}
 
-	WikiClient(OkHttpClient injected, com.google.gson.Gson gson, long interval, Store store)
+	WikiClient(OkHttpClient injected, Gson gson, long interval, Store store)
 	{
 		this(injected, gson, interval, store, () -> 0, new Limits());
 	}
 
-	WikiClient(OkHttpClient http, com.google.gson.Gson gson, long interval, Store store,
-			java.util.function.IntSupplier refreshDays)
+	WikiClient(OkHttpClient http, Gson gson, long interval, Store store,
+			IntSupplier refreshDays)
 	{
 		this(http, gson, interval, store, refreshDays, new Limits());
 	}
 
-	WikiClient(OkHttpClient injected, com.google.gson.Gson gson, long interval, Store store,
-			java.util.function.IntSupplier refreshDays, Limits limits)
+	WikiClient(OkHttpClient injected, Gson gson, long interval, Store store,
+			IntSupplier refreshDays, Limits limits)
 	{
 		this.gson = gson;
 		this.interval = interval;
@@ -184,25 +207,25 @@ public final class WikiClient
 				.callTimeout(25, TimeUnit.SECONDS).build();
 	}
 
-	static java.util.List<String> activityTitles(java.util.List<String> titles)
+	static List<String> activityTitles(List<String> titles)
 	{
-		java.util.Map<String, String> activities = new java.util.LinkedHashMap<>();
+		Map<String, String> activities = new LinkedHashMap<>();
 		for (String title : titles)
 		{
-			if (title.toLowerCase(java.util.Locale.ROOT).contains("\'s head") || title.matches(
+			if (title.toLowerCase(Locale.ROOT).contains("\'s head") || title.matches(
 					"(?i).*(?:/| )(?:table|miniquest|transcript|dialogue|head|stuffed head|pet|money making guide|loot|drops)(?:/.*)?$"))
 				continue;
 			String base = title.replaceFirst("(?i)(?:/| )strategies$", "");
 			// Slayer task pages contain the actual gear recommendations, not technical subpages.
 			if (base.contains("/") && !base.matches("(?i)^Slayer task/[^/]+$"))
 				continue;
-			String key = base.toLowerCase(java.util.Locale.ROOT).replaceFirst("^the ", "");
+			String key = base.toLowerCase(Locale.ROOT).replaceFirst("^the ", "");
 			activities.putIfAbsent(key, base);
 		}
-		return new java.util.ArrayList<>(activities.values());
+		return new ArrayList<>(activities.values());
 	}
 
-	public void search(String query, BiConsumer<java.util.List<String>, String> callback)
+	public void search(String query, BiConsumer<List<String>, String> callback)
 	{
 		String term = query.trim();
 		if (term.length() < 2 || term.length() > 120)
@@ -228,17 +251,17 @@ public final class WikiClient
 	}
 
 	/** Suggestions from already cached responses only; never calls the HTTP client. */
-	public void suggestLocal(String query, java.util.function.Consumer<java.util.List<String>> callback)
+	public void suggestLocal(String query, Consumer<List<String>> callback)
 	{
-		String term = query.trim().toLowerCase(java.util.Locale.ROOT);
+		String term = query.trim().toLowerCase(Locale.ROOT);
 		onWorker(() ->
 		{
 			loadCache();
-			java.util.Set<String> titles = new java.util.TreeSet<>();
-			for (java.util.List<String> cached : cacheTitles.values())
+			Set<String> titles = new TreeSet<>();
+			for (List<String> cached : cacheTitles.values())
 				titles.addAll(cached);
-			callback.accept(titles.stream().filter(title -> title.toLowerCase(java.util.Locale.ROOT).contains(term))
-					.limit(10).collect(java.util.stream.Collectors.toList()));
+			callback.accept(titles.stream().filter(title -> title.toLowerCase(Locale.ROOT).contains(term))
+					.limit(10).collect(Collectors.toList()));
 		});
 	}
 
@@ -254,7 +277,7 @@ public final class WikiClient
 					action.run();
 			});
 		}
-		catch (java.util.concurrent.RejectedExecutionException ignored)
+		catch (RejectedExecutionException ignored)
 		{
 		}
 	}
@@ -282,7 +305,7 @@ public final class WikiClient
 					throw new IOException("Too many cached pages.");
 				try
 				{
-					com.google.gson.JsonObject entry = new SetupCodec(gson).parse(line).getAsJsonObject();
+					JsonObject entry = new SetupCodec(gson).parse(line).getAsJsonObject();
 					String url = entry.get("url").getAsString(), text = entry.get("text").getAsString();
 					long fetched = entry.get("fetched").getAsLong(), until = entry.get("until").getAsLong(),
 							now = System.currentTimeMillis();
@@ -307,7 +330,7 @@ public final class WikiClient
 		}
 	}
 
-	private void remember(String url, CacheEntry entry, java.util.List<String> titles)
+	private void remember(String url, CacheEntry entry, List<String> titles)
 	{
 		cache.put(url, entry);
 		cacheTitles.put(url, titles);
@@ -330,7 +353,7 @@ public final class WikiClient
 	}
 
 	/** Checks a response and returns the titles it offers for local suggestions. */
-	private java.util.List<String> validateResponse(String url, String text)
+	private List<String> validateResponse(String url, String text)
 	{
 		if (url.contains("action=opensearch"))
 		{
@@ -339,7 +362,7 @@ public final class WikiClient
 			return searchTitles(text, gson);
 		}
 		Page page = pageResponse(text, gson);
-		return page == null ? java.util.Collections.emptyList() : java.util.Collections.singletonList(page.title);
+		return page == null ? Collections.emptyList() : Collections.singletonList(page.title);
 	}
 
 	private void trimCache()
@@ -347,10 +370,10 @@ public final class WikiClient
 		int characters = 0;
 		for (CacheEntry entry : cache.values())
 			characters += entry.text.length();
-		java.util.Iterator<java.util.Map.Entry<String, CacheEntry>> it = cache.entrySet().iterator();
+		Iterator<Map.Entry<String, CacheEntry>> it = cache.entrySet().iterator();
 		while ((characters > 4_000_000 || cache.size() > 64) && it.hasNext())
 		{
-			java.util.Map.Entry<String, CacheEntry> oldest = it.next();
+			Map.Entry<String, CacheEntry> oldest = it.next();
 			characters -= oldest.getValue().text.length();
 			cacheTitles.remove(oldest.getKey());
 			it.remove();
@@ -364,14 +387,14 @@ public final class WikiClient
 		try
 		{
 			String header = "LOADOUT-WIKI-CACHE-1\n";
-			java.util.List<java.util.Map.Entry<String, CacheEntry>> recent = new java.util.ArrayList<>(cache.entrySet());
-			java.util.Collections.reverse(recent);
-			java.util.ArrayDeque<String> lines = new java.util.ArrayDeque<>();
+			List<Map.Entry<String, CacheEntry>> recent = new ArrayList<>(cache.entrySet());
+			Collections.reverse(recent);
+			ArrayDeque<String> lines = new ArrayDeque<>();
 			long size = header.length();
 			// The loader re-inserts lines in file order, so the newest entry is kept and written last.
-			for (java.util.Map.Entry<String, CacheEntry> value : recent)
+			for (Map.Entry<String, CacheEntry> value : recent)
 			{
-				com.google.gson.JsonObject entry = new com.google.gson.JsonObject();
+				JsonObject entry = new JsonObject();
 				entry.addProperty("url", value.getKey());
 				entry.addProperty("text", value.getValue().text);
 				entry.addProperty("fetched", value.getValue().fetched);
@@ -475,7 +498,7 @@ public final class WikiClient
 	{
 		synchronized (this)
 		{
-			java.util.Iterator<Job> it = queue.iterator();
+			Iterator<Job> it = queue.iterator();
 			while (it.hasNext())
 			{
 				Job job = it.next();
@@ -559,7 +582,7 @@ public final class WikiClient
 				public void onResponse(Call c, Response response)
 				{
 					String text = null, error = null, retry = null;
-					java.util.List<String> titles = null;
+					List<String> titles = null;
 					boolean paused = false;
 					try (Response r = response)
 					{
@@ -578,7 +601,7 @@ public final class WikiClient
 							if (buffer.size() > job.limit)
 								throw new IOException("Wiki response is too large.");
 						text = buffer.readUtf8();
-						com.google.gson.JsonElement parsed = new SetupCodec(gson).parse(text);
+						JsonElement parsed = new SetupCodec(gson).parse(text);
 						if (parsed.isJsonObject() && parsed.getAsJsonObject().has("error"))
 						{
 							paused = true;
@@ -598,7 +621,7 @@ public final class WikiClient
 						pending.remove(c);
 					}
 					final String result = text, failure = error, after = retry;
-					final java.util.List<String> offered = titles;
+					final List<String> offered = titles;
 					final boolean pause = paused;
 					onWorker(() ->
 					{
@@ -630,7 +653,7 @@ public final class WikiClient
 				try
 				{
 					delay = Math.max(delay,
-							java.time.ZonedDateTime.parse(retry, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME)
+							ZonedDateTime.parse(retry, DateTimeFormatter.RFC_1123_DATE_TIME)
 									.toInstant().toEpochMilli() - System.currentTimeMillis());
 				}
 				catch (RuntimeException ignored)
@@ -640,7 +663,7 @@ public final class WikiClient
 		limits.pauseUntil(System.currentTimeMillis() + Math.min(86400000, delay));
 	}
 
-	private void finish(Job job, String text, java.util.List<String> titles, String error, boolean paused)
+	private void finish(Job job, String text, List<String> titles, String error, boolean paused)
 	{
 		busy = false;
 		if (closed)
@@ -656,7 +679,7 @@ public final class WikiClient
 		deliver(job, text, error);
 		if (paused)
 		{
-			java.util.List<Job> waiting = new java.util.ArrayList<>(queue);
+			List<Job> waiting = new ArrayList<>(queue);
 			queue.clear();
 			jobs.clear();
 			for (Job next : waiting)
@@ -680,14 +703,14 @@ public final class WikiClient
 		}
 	}
 
-	static java.util.List<String> searchTitles(String text, com.google.gson.Gson gson)
+	static List<String> searchTitles(String text, Gson gson)
 	{
-		com.google.gson.JsonElement parsed = new SetupCodec(gson).parse(text);
+		JsonElement parsed = new SetupCodec(gson).parse(text);
 		if (parsed == null || !parsed.isJsonArray() || parsed.getAsJsonArray().size() != 4
 				|| !parsed.getAsJsonArray().get(1).isJsonArray())
 			throw new IllegalArgumentException("Unexpected Wiki search response.");
-		java.util.List<String> result = new java.util.ArrayList<>();
-		for (com.google.gson.JsonElement item : parsed.getAsJsonArray().get(1).getAsJsonArray())
+		List<String> result = new ArrayList<>();
+		for (JsonElement item : parsed.getAsJsonArray().get(1).getAsJsonArray())
 		{
 			if (!item.isJsonPrimitive() || !item.getAsJsonPrimitive().isString())
 				throw new IllegalArgumentException("Invalid Wiki search title.");
@@ -777,7 +800,7 @@ public final class WikiClient
 				callback.accept(null, error);
 				return;
 			}
-			if (page == null && requested.toLowerCase(java.util.Locale.ROOT).endsWith("/strategies"))
+			if (page == null && requested.toLowerCase(Locale.ROOT).endsWith("/strategies"))
 			{
 				String base = requested.substring(0, requested.length() - "/Strategies".length());
 				requestPage(base, refresh, ticket, (fallback, failure) ->
@@ -807,7 +830,7 @@ public final class WikiClient
 	{
 		if (closed)
 			return;
-		if (!preferStrategies || page.title.toLowerCase(java.util.Locale.ROOT).endsWith("/strategies"))
+		if (!preferStrategies || page.title.toLowerCase(Locale.ROOT).endsWith("/strategies"))
 		{
 			callback.accept(page, null);
 			return;
@@ -824,21 +847,21 @@ public final class WikiClient
 				});
 	}
 
-	static Page pageResponse(String text, com.google.gson.Gson gson)
+	static Page pageResponse(String text, Gson gson)
 	{
-		com.google.gson.JsonElement parsed = new SetupCodec(gson).parse(text);
+		JsonElement parsed = new SetupCodec(gson).parse(text);
 		if (parsed == null || !parsed.isJsonObject())
 			throw new IllegalArgumentException("Unexpected Wiki page response.");
-		com.google.gson.JsonObject root = parsed.getAsJsonObject();
+		JsonObject root = parsed.getAsJsonObject();
 		if (root.has("error"))
 			throw new IllegalArgumentException("The Wiki API could not resolve this page.");
 		if (!root.has("query") || !root.get("query").isJsonObject())
 			throw new IllegalArgumentException("Missing Wiki page information.");
-		com.google.gson.JsonObject query = root.getAsJsonObject("query");
+		JsonObject query = root.getAsJsonObject("query");
 		if (query.has("interwiki") || !query.has("pages") || !query.get("pages").isJsonArray()
 				|| query.getAsJsonArray("pages").size() != 1)
 			throw new IllegalArgumentException("Choose a single article on OSRS Wiki.");
-		com.google.gson.JsonObject page = query.getAsJsonArray("pages").get(0).getAsJsonObject();
+		JsonObject page = query.getAsJsonArray("pages").get(0).getAsJsonObject();
 		if (page.has("invalid"))
 			throw new IllegalArgumentException("Invalid Wiki page title.");
 		if (page.has("missing") && page.get("missing").getAsBoolean())
@@ -850,7 +873,7 @@ public final class WikiClient
 			throw new IllegalArgumentException("Invalid canonical Wiki title.");
 		if (page.has("redirect") && page.get("redirect").getAsBoolean())
 			throw new IllegalArgumentException("The Wiki redirect could not be resolved.");
-		com.google.gson.JsonArray revisions = page.getAsJsonArray("revisions");
+		JsonArray revisions = page.getAsJsonArray("revisions");
 		if (revisions == null || revisions.size() != 1)
 			throw new IllegalArgumentException("Wiki page source is unavailable.");
 		String source = revisions.get(0).getAsJsonObject().getAsJsonObject("slots").getAsJsonObject("main")

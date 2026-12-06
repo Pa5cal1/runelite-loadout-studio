@@ -4,7 +4,11 @@ package com.loadoutstudio;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.IntPredicate;
 
@@ -68,7 +72,7 @@ public final class StudioBankFilter
 	private boolean registered;
 	private boolean waiting;
 	private String pauseStatus;
-	private final java.util.Map<Integer, Integer> layoutIds = new java.util.HashMap<>();
+	private final Map<Integer, Integer> layoutIds = new HashMap<>();
 	private JsonObject layoutIdsOwner;
 	void bankOpened()
 	{
@@ -182,7 +186,7 @@ public final class StudioBankFilter
 			return null;
 		// Missing items must remain available as placeholders after a manual move.
 		for (int id : allowed)
-			if (id > 0 && !layout.contains(new com.google.gson.JsonPrimitive(id)))
+			if (id > 0 && !layout.contains(new JsonPrimitive(id)))
 				layout.add(id);
 		JsonArray portableLayout = new JsonArray();
 		for (JsonElement cell : layout)
@@ -198,7 +202,7 @@ public final class StudioBankFilter
 			portableLayout.add(original);
 		}
 		for (JsonElement item : BankLayouts.items(selected))
-			if (SetupCodec.id(item) > 0 && !portableLayout.contains(new com.google.gson.JsonPrimitive(SetupCodec.id(item))))
+			if (SetupCodec.id(item) > 0 && !portableLayout.contains(new JsonPrimitive(SetupCodec.id(item))))
 				portableLayout.add(SetupCodec.id(item));
 		selected.add("layout", portableLayout.deepCopy());
 		return portableLayout;
@@ -291,7 +295,7 @@ public final class StudioBankFilter
 			throw new IllegalArgumentException(
 					"This Bank layout exceeds the current Bank display capacity. Select Preset or Zigzag to rebuild it.");
 		int[] layout = new int[last + 1];
-		java.util.Arrays.fill(layout, -1);
+		Arrays.fill(layout, -1);
 		for (int i = 0; i <= last; i++)
 			if (source.get(i).getAsInt() > 0 && matches.test(source.get(i).getAsInt()))
 				layout[i] = gateway.canonicalize(source.get(i).getAsInt());

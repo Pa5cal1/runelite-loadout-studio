@@ -5,6 +5,7 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -190,7 +191,7 @@ final class DpsTarget
 		}
 	}
 
-	java.net.URL portrait()
+	URL portrait()
 	{
 		String file = baseName().toLowerCase(Locale.ROOT).replace(' ', '-') + ".png";
 		return DpsTarget.class.getResource("dps-targets/" + file);

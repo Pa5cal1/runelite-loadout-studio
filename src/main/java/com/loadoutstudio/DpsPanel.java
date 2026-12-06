@@ -16,24 +16,35 @@ import java.awt.Font;
 import java.awt.GridLayout;
 import java.awt.Rectangle;
 import java.net.URL;
-import java.util.EnumMap;
+import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Locale;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.EnumMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import javax.swing.BorderFactory;
+import javax.swing.Box;
 import javax.swing.BoxLayout;
-import javax.swing.JButton;
-import javax.swing.JComboBox;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.ImageIcon;
+import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
-import javax.swing.Scrollable;
 import javax.swing.JTextField;
+import javax.swing.Scrollable;
+import javax.swing.Timer;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import net.runelite.api.EquipmentInventorySlot;
@@ -41,7 +52,7 @@ import net.runelite.api.gameval.ItemID;
 
 final class DpsPanel extends JPanel implements Scrollable
 {
-	private final javax.swing.Timer recalculate = new javax.swing.Timer(200, e -> calculateIfReady());
+	private final Timer recalculate = new Timer(200, e -> calculateIfReady());
 	private final StudioPanel.Host host;
 	private final BiConsumer<String, String> summary;
 	private final JLabel result = new JLabel("Open a setup to calculate DPS.");
@@ -54,13 +65,13 @@ final class DpsPanel extends JPanel implements Scrollable
 	private final JButton gearSource = new JButton("Builder setup");
 	private final CompactStatusArea gearNotice = new CompactStatusArea("");
 	private String gearSourceName = "Builder setup";
-	private final javax.swing.JCheckBox prePot = new javax.swing.JCheckBox("Use my pre-pot preset");
-	private final javax.swing.JCheckBox superCombat = new javax.swing.JCheckBox("Super combat potion");
-	private final javax.swing.JCheckBox rangingPotion = new javax.swing.JCheckBox("Ranging potion");
+	private final JCheckBox prePot = new JCheckBox("Use my pre-pot preset");
+	private final JCheckBox superCombat = new JCheckBox("Super combat potion");
+	private final JCheckBox rangingPotion = new JCheckBox("Ranging potion");
 	private final JComboBox<LoadoutStudioConfig.MagicBoost> magicBoost =
 			new JComboBox<>(LoadoutStudioConfig.MagicBoost.values());
 	private final JPanel magicBoostField = field(new JLabel("Magic boost"), magicBoost);
-	private final javax.swing.JCheckBox manualTarget = new javax.swing.JCheckBox("Manual target stats", true);
+	private final JCheckBox manualTarget = new JCheckBox("Manual target stats", true);
 	private final JPanel manualTargetFields;
 	private final JPanel advanced;
 	private final JButton advancedToggle = new JButton("+ Advanced options");
@@ -80,17 +91,17 @@ final class DpsPanel extends JPanel implements Scrollable
 	{
 		if (featured == null)
 			featured = DpsTarget.PRESETS.stream().filter(target -> target.portrait() != null)
-					.collect(java.util.stream.Collectors.toUnmodifiableList());
+					.collect(Collectors.toUnmodifiableList());
 		return featured;
 	}
 	private static final String WORN_EQUIPMENT = "Worn equipment";
 	private final JComboBox<DpsNpc> targets = new JComboBox<>();
 	private final JComboBox<DpsTarget.RangedDefence> rangedDefence = new JComboBox<>(DpsTarget.RangedDefence.values());
 	private final JPanel rangedDefenceField = field(new JLabel("Ranged defence type"), rangedDefence);
-	private final javax.swing.JCheckBox quiver = new javax.swing.JCheckBox("Use saved quiver ammo");
-	private final javax.swing.JCheckBox tombs = new javax.swing.JCheckBox("Fang in Tombs of Amascut");
-	private final javax.swing.JCheckBox kandarin = new javax.swing.JCheckBox("Hard Kandarin diary");
-	private final javax.swing.JCheckBox slayerTask = new javax.swing.JCheckBox("On Slayer task");
+	private final JCheckBox quiver = new JCheckBox("Use saved quiver ammo");
+	private final JCheckBox tombs = new JCheckBox("Fang in Tombs of Amascut");
+	private final JCheckBox kandarin = new JCheckBox("Hard Kandarin diary");
+	private final JCheckBox slayerTask = new JCheckBox("On Slayer task");
 	private final JTextField targetSize = new JTextField("1");
 	private final JPanel targetSizeField = field(new JLabel("Target size (tiles wide)"), targetSize);
 	private final JComboBox<Dart> darts = new JComboBox<>(Dart.values());
@@ -182,7 +193,7 @@ final class DpsPanel extends JPanel implements Scrollable
 		calculate.setMaximumSize(new Dimension(Integer.MAX_VALUE, 36));
 		resultBlock.setLayout(new BoxLayout(resultBlock, BoxLayout.Y_AXIS));
 		resultBlock.setAlignmentX(Component.LEFT_ALIGNMENT);
-		resultBlock.setBorder(javax.swing.BorderFactory.createEmptyBorder(6, 8, 6, 8));
+		resultBlock.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
 		resultBlock.add(result);
 		resultBlock.add(details);
 		resultBlock.add(performance);
@@ -191,9 +202,9 @@ final class DpsPanel extends JPanel implements Scrollable
 		add(resultBlock);
 		comparisonCard.setLayout(new BoxLayout(comparisonCard, BoxLayout.Y_AXIS));
 		comparisonCard.setAlignmentX(Component.LEFT_ALIGNMENT);
-		comparisonCard.setBorder(javax.swing.BorderFactory.createCompoundBorder(
-				javax.swing.BorderFactory.createLineBorder(StudioTheme.BORDER),
-				javax.swing.BorderFactory.createEmptyBorder(8, 8, 8, 8)));
+		comparisonCard.setBorder(BorderFactory.createCompoundBorder(
+				BorderFactory.createLineBorder(StudioTheme.BORDER),
+				BorderFactory.createEmptyBorder(8, 8, 8, 8)));
 		JLabel heading = label("Setup comparison");
 		heading.setName("comparisonHeading");
 		JPanel comparisonHeader = new JPanel(new BorderLayout(6, 0));
@@ -209,10 +220,12 @@ final class DpsPanel extends JPanel implements Scrollable
 		comparisonContext.setName("comparisonContext");
 		comparisonDps.setName("comparisonDps");
 		comparisonReport.setName("savedComparison");
-		for (JComponent line : new JComponent[]{comparisonNames, comparisonContext, comparisonDps, comparisonDetails, comparisonReport})
+		JComponent[] comparisonLines = {comparisonNames, comparisonContext, comparisonDps, comparisonDetails,
+				comparisonReport};
+		for (JComponent line : comparisonLines)
 		{
 			line.setAlignmentX(Component.LEFT_ALIGNMENT);
-			comparisonCard.add(javax.swing.Box.createVerticalStrut(5));
+			comparisonCard.add(Box.createVerticalStrut(5));
 			comparisonCard.add(line);
 		}
 		comparisonDetails.setName("toggleComparisonDetails");
@@ -286,7 +299,7 @@ final class DpsPanel extends JPanel implements Scrollable
 		showAdvanced(false);
 		magicBoost.setSelectedItem(host.settings().dpsDefaultMagicBoost());
 		magicBoost.addActionListener(e -> optionChanged());
-		for (javax.swing.JCheckBox potion : new javax.swing.JCheckBox[]{prePot, superCombat, rangingPotion})
+		for (JCheckBox potion : new JCheckBox[]{prePot, superCombat, rangingPotion})
 			potion.addActionListener(e -> optionChanged());
 		calculate.setEnabled(false);
 		calculate.addActionListener(e -> calculate());
@@ -492,7 +505,7 @@ final class DpsPanel extends JPanel implements Scrollable
 		trackedNpc = null;
 	}
 
-	void addGearPicker(java.util.function.Consumer<JButton> sourcePicker, Runnable findOwned)
+	void addGearPicker(Consumer<JButton> sourcePicker, Runnable findOwned)
 	{
 		gearSource.addActionListener(e -> sourcePicker.accept(gearSource));
 		JButton proposal = new JButton("Suggest owned gear");
@@ -502,8 +515,8 @@ final class DpsPanel extends JPanel implements Scrollable
 		gearSource.getParent().add(proposal, 4);
 	}
 
-	void selectWornGear(java.util.function.Consumer<java.util.function.Consumer<JsonObject>> capture,
-			java.util.function.BooleanSupplier currentOwner)
+	void selectWornGear(Consumer<Consumer<JsonObject>> capture,
+			BooleanSupplier currentOwner)
 	{
 		long request = ++revision;
 		capture.accept(gear ->
@@ -543,7 +556,7 @@ final class DpsPanel extends JPanel implements Scrollable
 				}
 			if (npc.profile != null && targets.getSelectedItem() == null)
 			{
-				setTargetMatches(java.util.Collections.singletonList(new DpsNpc(npc.profile)));
+				setTargetMatches(Collections.singletonList(new DpsNpc(npc.profile)));
 				targets.setSelectedIndex(0);
 			}
 		}
@@ -588,22 +601,22 @@ final class DpsPanel extends JPanel implements Scrollable
 			String query = input.getText().trim().toLowerCase(Locale.ROOT);
 			long search = ++targetSearchRevision;
 			boolean numeric = !query.isEmpty() && query.chars().allMatch(Character::isDigit);
-			java.util.stream.Stream<DpsTarget> candidates = query.isEmpty() ? featuredTargets().stream()
+			Stream<DpsTarget> candidates = query.isEmpty() ? featuredTargets().stream()
 					: DpsTarget.PRESETS.stream()
 							.filter(npc -> numeric
-									? java.util.Arrays.stream(npc.ids()).anyMatch(id -> Integer.toString(id).equals(query))
+									? Arrays.stream(npc.ids()).anyMatch(id -> Integer.toString(id).equals(query))
 									: npc.matches(query))
-							.sorted(java.util.Comparator.comparingInt(npc -> npc.searchRank(query)));
+							.sorted(Comparator.comparingInt(npc -> npc.searchRank(query)));
 			List<DpsNpc> presets = candidates.limit(PRESET_MATCHES)
-					.map(DpsNpc::new).collect(java.util.stream.Collectors.toList());
+					.map(DpsNpc::new).collect(Collectors.toList());
 			setTargetMatches(presets);
 			if (!query.isEmpty())
 				host.dpsNpcs(query, found ->
 				{
 					if (search != targetSearchRevision || found.isEmpty())
 						return;
-					List<DpsNpc> matches = new java.util.ArrayList<>(presets);
-					java.util.Set<DpsTarget> shown = new java.util.HashSet<>();
+					List<DpsNpc> matches = new ArrayList<>(presets);
+					Set<DpsTarget> shown = new HashSet<>();
 					presets.forEach(npc -> shown.add(npc.profile));
 					// A game NPC with bundled statistics is already listed as its statistics version.
 					found.stream().filter(npc -> npc.profile == null || !shown.contains(npc.profile))
@@ -887,7 +900,7 @@ final class DpsPanel extends JPanel implements Scrollable
 		manualTarget.setSelected(true);
 		manualTargetFields.setVisible(true);
 		showAdvanced(false);
-		for (javax.swing.JCheckBox potion : new javax.swing.JCheckBox[]{prePot, superCombat, rangingPotion})
+		for (JCheckBox potion : new JCheckBox[]{prePot, superCombat, rangingPotion})
 			potion.setSelected(false);
 		defaultMagicBoostChanged();
 		quiverAmmo = -1;
@@ -1032,10 +1045,13 @@ final class DpsPanel extends JPanel implements Scrollable
 			int[] candidate = equipmentIds(setup.getAsJsonArray("eq"),
 					setup.has("qv") && setup.getAsJsonArray("qv").size() > 0
 							? SetupCodec.id(setup.getAsJsonArray("qv").get(0)) : -1, "compared");
-			if (candidate[EquipmentInventorySlot.WEAPON.getSlotIdx()] != reference[EquipmentInventorySlot.WEAPON.getSlotIdx()]
-					|| ranged && (candidate[EquipmentInventorySlot.AMMO.getSlotIdx()] != reference[EquipmentInventorySlot.AMMO.getSlotIdx()]
-					|| candidate[EquipmentInventorySlot.CAPE.getSlotIdx()] != reference[EquipmentInventorySlot.CAPE.getSlotIdx()]))
-				throw new IllegalArgumentException("Use matching weapons and, for ranged, matching ammo and capes for a DPS comparison.");
+			int weapon = EquipmentInventorySlot.WEAPON.getSlotIdx();
+			int ammo = EquipmentInventorySlot.AMMO.getSlotIdx();
+			int cape = EquipmentInventorySlot.CAPE.getSlotIdx();
+			if (candidate[weapon] != reference[weapon]
+					|| ranged && (candidate[ammo] != reference[ammo] || candidate[cape] != reference[cape]))
+				throw new IllegalArgumentException(
+						"Use matching weapons and, for ranged, matching ammo and capes for a DPS comparison.");
 			int dart = ranged ? ((Dart) darts.getSelectedItem()).id : -1;
 			host.dpsGear(withLoadedDart(candidate, dart, ranged), gear ->
 			{
@@ -1269,7 +1285,7 @@ final class DpsPanel extends JPanel implements Scrollable
 		host.dpsWornGear(worn ->
 		{
 			if (request != revision || worn == null || worn.length != planned.length || worn[weapon] != planned[weapon]
-					|| ranged && worn[ammo] != planned[ammo] || java.util.Arrays.equals(planned, worn))
+					|| ranged && worn[ammo] != planned[ammo] || Arrays.equals(planned, worn))
 				return;
 			host.dpsGear(worn, bonuses ->
 			{

@@ -3,7 +3,11 @@ package com.loadoutstudio;
 import static org.junit.Assert.*;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
+import java.util.Arrays;
 import java.util.function.IntPredicate;
 import net.runelite.http.api.RuneLiteAPI;
 import org.junit.Test;
@@ -32,7 +36,7 @@ public class BankFilterTest
 	public void presetPositionsIncludeInventoryHolesAndExtraContainers()
 	{
 		JsonObject p = setup();
-		SetupCodec.setup(p).getAsJsonArray("inv").set(1, com.google.gson.JsonNull.INSTANCE);
+		SetupCodec.setup(p).getAsJsonArray("inv").set(1, JsonNull.INSTANCE);
 		JsonArray l = BankLayouts.generate(p, BankLayouts.Mode.PRESET, false);
 		assertEquals(1, l.get(1).getAsInt());
 		assertEquals(501, l.get(2).getAsInt());
@@ -91,7 +95,7 @@ public class BankFilterTest
 		p.add("layout", old);
 		JsonArray l = BankLayouts.generate(p, BankLayouts.Mode.CUSTOM, false);
 		assertEquals(old, new JsonArraySlice(l, 4).value);
-		assertTrue(l.contains(new com.google.gson.JsonPrimitive(201)));
+		assertTrue(l.contains(new JsonPrimitive(201)));
 	}
 	private static final class JsonArraySlice
 	{
@@ -198,10 +202,10 @@ public class BankFilterTest
 		p.add("layout", incomplete);
 		JsonObject original = p.deepCopy();
 		new StudioBankFilter(bank, "studio").select(p);
-		for (com.google.gson.JsonElement item : BankLayouts.items(p))
+		for (JsonElement item : BankLayouts.items(p))
 		{
 			int id = SetupCodec.id(item);
-			assertTrue(java.util.Arrays.stream(bank.layout).anyMatch(cell -> cell == id));
+			assertTrue(Arrays.stream(bank.layout).anyMatch(cell -> cell == id));
 		}
 		assertEquals(p, original);
 		assertEquals(3, bank.layout[0]);

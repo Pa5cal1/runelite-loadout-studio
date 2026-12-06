@@ -4,6 +4,7 @@ import static org.junit.Assert.*;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
+import java.util.List;
 import net.runelite.http.api.RuneLiteAPI;
 import org.junit.Test;
 
@@ -123,7 +124,7 @@ public class StudioTest
 	public void multilineWikiTemplatesStayInTheirColumn()
 	{
 		String text = "{| class=\"wikitable\"\n! Expert !! Budget\n|-\n| {{Equipment\n|head=Torva full helm\n|weapon=Twisted bow\n}}\n{{Inventory\n|1=Saradomin brew(4)\n|2=Shark\n}}\n| {{Equipment\n|head=Neitiznot faceguard\n}}\n{{Inventory\n|1=Shark\n}}\n|}";
-		java.util.List<JsonObject> p = new WikiParser().parse(text, "Vorkath/Strategies", "Fixture");
+		List<JsonObject> p = new WikiParser().parse(text, "Vorkath/Strategies", "Fixture");
 		assertEquals(2, p.size());
 		assertEquals("Torva full helm",
 				SetupCodec.setup(p.get(0)).getAsJsonArray("eq").get(0).getAsJsonObject().get("label").getAsString());
