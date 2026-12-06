@@ -25,7 +25,6 @@ import java.awt.GridBagLayout;
 import java.awt.GridLayout;
 import java.awt.Image;
 import java.awt.Insets;
-import java.awt.KeyboardFocusManager;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.Toolkit;
@@ -1805,13 +1804,24 @@ public final class StudioPanel extends PluginPanel
 		restoreFocus(focused, libraryRows);
 	}
 
-	private static Component focusOwnerIn(Container... roots)
+	static Component focusOwnerIn(Container... roots)
 	{
-		Component owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
-		if (owner != null)
-			for (Container root : roots)
-				if (SwingUtilities.isDescendingFrom(owner, root))
-					return owner;
+		for (Container root : roots)
+		{
+			if (root.isFocusOwner())
+				return root;
+			for (Component child : root.getComponents())
+			{
+				if (child.isFocusOwner())
+					return child;
+				if (child instanceof Container)
+				{
+					Component focused = focusOwnerIn((Container) child);
+					if (focused != null)
+						return focused;
+				}
+			}
+		}
 		return null;
 	}
 
