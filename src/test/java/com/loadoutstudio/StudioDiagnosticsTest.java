@@ -122,7 +122,7 @@ public class StudioDiagnosticsTest
 			SetupCodec.rebuildLayout(setup);
 			p.newDraft(setup);
 			OwnedGearPanelTest.click(p, "Save");
-			OwnedGearPanelTest.click(p, "nav:Export");
+			OwnedGearPanelTest.click(p, "setupExport");
 			OwnedGearPanelTest.click(p, "Copy code");
 			String report = p.diagnosticReport();
 			assertTrue(report.contains("SAVE: calls=1"));

@@ -50,6 +50,157 @@ public interface LoadoutStudioConfig extends Config
 			position = 6,
 			closedByDefault = true)
 	String editing = "editing";
+
+	@ConfigSection(
+			name = "DPS",
+			description = "Calculator presets, NPC shortcut and in-game estimate",
+			position = 8,
+			closedByDefault = true)
+	String dps = "dps";
+
+	@ConfigSection(name = "DPS infobox", description = "Choose the layout and optional combat statistics",
+			position = 9, closedByDefault = true)
+	String dpsInfoboxSection = "dpsInfoboxSection";
+
+	@ConfigItem(keyName = "dpsNpcMenu", name = "DPS on NPC menu",
+			description = "Add a local calculator shortcut to NPC right-click menus", section = dps, position = 0)
+	default boolean dpsNpcMenu()
+	{
+		return true;
+	}
+
+	@ConfigItem(keyName = "dpsInfobox", name = "Show DPS infobox",
+			description = "Show estimated DPS outside the Bank. Selecting DPS on an NPC also shows your measured DPS during the fight.",
+			section = dpsInfoboxSection, position = 0)
+	default boolean dpsInfobox()
+	{
+		return false;
+	}
+
+	enum InfoboxMode
+	{
+		STANDARD("Standard"), MINI("Mini");
+
+		private final String label;
+
+		InfoboxMode(String label)
+		{
+			this.label = label;
+		}
+
+		@Override
+		public String toString()
+		{
+			return label;
+		}
+	}
+
+	@ConfigItem(keyName = "dpsInfoboxMode", name = "Display mode",
+			description = "Mini shows the icon and DPS values. Hover for all available details.",
+			section = dpsInfoboxSection, position = 1)
+	default InfoboxMode dpsInfoboxMode()
+	{
+		return InfoboxMode.STANDARD;
+	}
+
+	@ConfigItem(keyName = "dpsInfoboxMaxHit", name = "Max hit",
+			description = "Show max hit below the DPS rows in the standard layout",
+			section = dpsInfoboxSection, position = 2)
+	default boolean dpsInfoboxMaxHit()
+	{
+		return false;
+	}
+
+	@ConfigItem(keyName = "dpsInfoboxAccuracy", name = "Accuracy",
+			description = "Show accuracy below the DPS rows in the standard layout",
+			section = dpsInfoboxSection, position = 3)
+	default boolean dpsInfoboxAccuracy()
+	{
+		return false;
+	}
+
+	@ConfigItem(keyName = "dpsInfoboxSpeed", name = "Attack speed",
+			description = "Show attack speed below the DPS rows in the standard layout",
+			section = dpsInfoboxSection, position = 4)
+	default boolean dpsInfoboxSpeed()
+	{
+		return false;
+	}
+
+	@ConfigItem(keyName = "dpsInfoboxTtk", name = "Est. TTK",
+			description = "Show est. ttk below the DPS rows in the standard layout",
+			section = dpsInfoboxSection, position = 5)
+	default boolean dpsInfoboxTtk()
+	{
+		return false;
+	}
+
+	@ConfigItem(keyName = "dpsInfoboxKph", name = "Est. KPH",
+			description = "Show est. kph below the DPS rows in the standard layout",
+			section = dpsInfoboxSection, position = 6)
+	default boolean dpsInfoboxKph()
+	{
+		return false;
+	}
+
+	@ConfigItem(keyName = "dpsBarrelCombat", name = "Barrel: super combat",
+			description = "Include super combat in the calculator pre-pot preset", section = dps, position = 1)
+	default boolean dpsBarrelCombat()
+	{
+		return true;
+	}
+
+	@ConfigItem(keyName = "dpsBarrelRanging", name = "Barrel: ranging",
+			description = "Include ranging potion in the calculator pre-pot preset", section = dps, position = 2)
+	default boolean dpsBarrelRanging()
+	{
+		return true;
+	}
+
+	enum MagicBoost
+	{
+		NONE("None", 0, 0),
+		POTION("Magic potion", 4, 0),
+		IMBUED_HEART("Imbued heart", 1, 10),
+		SATURATED_HEART("Saturated heart", 4, 10);
+
+		private final String label;
+		private final int flat;
+		private final int percent;
+
+		MagicBoost(String label, int flat, int percent)
+		{
+			this.label = label;
+			this.flat = flat;
+			this.percent = percent;
+		}
+
+		int level(int base)
+		{
+			return base + flat + base * percent / 100;
+		}
+
+		@Override
+		public String toString()
+		{
+			return label;
+		}
+	}
+
+	@ConfigItem(keyName = "dpsDefaultMagicBoost", name = "Magic boost",
+			description = "Select which Magic boost to use by default in the calculator", section = dps, position = 3)
+	default MagicBoost dpsDefaultMagicBoost()
+	{
+		return MagicBoost.NONE;
+	}
+
+	@ConfigItem(keyName = "dpsBarrelMagicBoost", name = "Pre-pot magic",
+			description = "Simulate this Magic boost when using the calculator pre-pot preset", section = dps, position = 4)
+	default MagicBoost dpsBarrelMagicBoost()
+	{
+		return MagicBoost.POTION;
+	}
+
 	@ConfigItem(
 			keyName = "wikiFreshDays",
 			name = "Refresh source after days",
@@ -97,7 +248,7 @@ public interface LoadoutStudioConfig extends Config
 			position = 3)
 	default boolean autoShowAlternatives()
 	{
-		return true;
+		return false;
 	}
 
 	@ConfigItem(
@@ -299,7 +450,7 @@ public interface LoadoutStudioConfig extends Config
 	@ConfigItem(
 			keyName = "ignoreAmmoQuantities",
 			name = "Ignore Ammo quantities",
-			description = "Ignore worn Ammo and Quiver stack sizes when comparing or exporting. Rune Pouch amounts remain checked",
+			description = "Ignore worn Ammo and Quiver stack sizes when comparing or exporting to other formats. Loadout Studio JSON keeps them",
 			section = comparison,
 			position = 0)
 	default boolean ignoreAmmoQuantities()
@@ -343,7 +494,7 @@ public interface LoadoutStudioConfig extends Config
 	@ConfigItem(
 			keyName = "bankMenu",
 			name = "Bank setup shortcuts",
-			description = "Show up to five favorite or recent setups on the Bank worn-items button",
+			description = "Show saved setups by Library section on the Bank worn-items button",
 			section = bank,
 			position = 0)
 	default boolean bankMenu()

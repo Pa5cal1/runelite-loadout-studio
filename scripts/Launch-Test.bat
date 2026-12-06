@@ -13,5 +13,5 @@ if not exist "build\libs\runelite-loadout-studio-0.9.1-rc.18-all.jar" (
   pause
   exit /b 1
 )
-"%STUDIO_JAVA%" -ea -jar "build\libs\runelite-loadout-studio-0.9.1-rc.18-all.jar" --developer-mode --debug
+"%STUDIO_JAVA%" -ea -jar "build\libs\runelite-loadout-studio-0.9.1-rc.18-all.jar" --developer-mode
 pause

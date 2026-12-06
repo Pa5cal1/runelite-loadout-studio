@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 package com.loadoutstudio;
 import static org.junit.Assert.*;
+import static net.runelite.api.gameval.ItemID.*;
 
 import com.google.gson.*;
 import java.util.*;
@@ -31,6 +32,40 @@ public class OwnedGearTest
 	}
 
 	@Test
+	public void echoVirtusIsOfferedFromStockWithoutChangingTheSavedItem()
+	{
+		JsonObject setup = SetupCodec.blank("Virtus");
+		SetupCodec.setup(setup).getAsJsonArray("inv").set(3, SetupCodec.item(VIRTUS_TOP, 1));
+		OwnedGear bank = new OwnedGear(Map.of(VIRTUS_TOP_ORNAMENT, 1),
+				Map.of(VIRTUS_TOP_ORNAMENT, item(VIRTUS_TOP_ORNAMENT, "Echo virtus robe top", 4)), 123, true);
+		List<OwnedGear.Proposal> proposals = bank.alternatives(setup, name -> null);
+		assertEquals(1, proposals.size());
+		assertEquals(VIRTUS_TOP_ORNAMENT, proposals.get(0).choices.get(0).id);
+		assertEquals(VIRTUS_TOP, SetupCodec.id(SetupCodec.setup(setup).getAsJsonArray("inv").get(3)));
+		assertTrue(EquipmentVariants.alternative(VIRTUS_MASK_ORNAMENT, VIRTUS_MASK));
+		assertTrue(EquipmentVariants.alternative(VIRTUS_LEGS_ORNAMENT, VIRTUS_LEGS));
+	}
+
+	@Test
+	public void echoVariantsRespectBrokenAndUnchargedEquipmentStates()
+	{
+		assertTrue(EquipmentVariants.alternative(BARROWS_AHRIM_BODY_ORNAMENT_50, BARROWS_AHRIM_BODY));
+		assertFalse(EquipmentVariants.alternative(BARROWS_AHRIM_BODY_ORNAMENT_BROKEN, BARROWS_AHRIM_BODY));
+		assertFalse(EquipmentVariants.alternative(BARROWS_AHRIM_BODY_BROKEN, BARROWS_AHRIM_BODY));
+		assertTrue(EquipmentVariants.alternative(VENATOR_BOW_ORNAMENT, VENATOR_BOW));
+		assertFalse(EquipmentVariants.alternative(VENATOR_BOW_ORNAMENT_UNCHARGED, VENATOR_BOW));
+		JsonObject setup = SetupCodec.blank("Venator");
+		JsonObject bow = SetupCodec.item(VENATOR_BOW, 1);
+		JsonArray choices = new JsonArray();
+		choices.add("Echo venator bow");
+		bow.add("choices", choices);
+		SetupCodec.setup(setup).getAsJsonArray("eq").set(3, bow);
+		StudioPanel.ItemInfo uncharged = item(VENATOR_BOW_ORNAMENT_UNCHARGED, "Echo venator bow", 3);
+		OwnedGear bank = new OwnedGear(Map.of(uncharged.id, 1), Map.of(uncharged.id, uncharged), 123, true);
+		assertTrue(bank.alternatives(setup, name -> uncharged).isEmpty());
+	}
+
+	@Test
 	public void missingBandosOffersObservedTorsoWithoutMutatingSetup()
 	{
 		JsonObject p = setup(), before = p.deepCopy();
@@ -38,6 +73,20 @@ public class OwnedGearTest
 		assertEquals(1, result.size());
 		assertEquals(2, result.get(0).choices.get(0).id);
 		assertEquals(p, before);
+	}
+
+	@Test
+	public void requiredAndExcludedItemsNeverReceiveThoseAlternatives()
+	{
+		JsonObject p = setup();
+		JsonObject slot = SetupCodec.setup(p).getAsJsonArray("eq").get(4).getAsJsonObject();
+		slot.addProperty(SlotPreferences.REQUIRED, true);
+		assertTrue(gear(1, 4).alternatives(p, name -> null).isEmpty());
+		slot.remove(SlotPreferences.REQUIRED);
+		slot.addProperty(SlotPreferences.PIN, 2);
+		SlotPreferences.exclude(slot, 2);
+		assertEquals(-1, SlotPreferences.pin(slot));
+		assertTrue(gear(1, 4).alternatives(p, name -> null).isEmpty());
 	}
 
 	@Test

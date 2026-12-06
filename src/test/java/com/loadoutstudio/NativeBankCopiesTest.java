@@ -2,7 +2,9 @@
 package com.loadoutstudio;
 import static org.junit.Assert.*;
 
+import java.util.Deque;
 import net.runelite.api.widgets.Widget;
+import net.runelite.client.callback.ClientThread;
 import org.junit.Test;
 /** Native-slot contract fixture; never attaches to or controls a game client. */
 public class NativeBankCopiesTest
@@ -1019,7 +1021,8 @@ public class NativeBankCopiesTest
 		NativeWidget spare = new NativeWidget(1, true, 995);
 		Widget[] children = {original, spare};
 		IndependentBankView view = new IndependentBankView(null, null, null, id -> id);
-		Widget copy = view.proxy(children, new int[]{391, -1}, original, 6, 391, 1499, "Manta ray", original.actions);
+		Deque<Widget> slots = view.freeSlots(children, new int[]{391, -1});
+		Widget copy = view.proxy(slots, original, 6, 391, 1499, "Manta ray", original.actions);
 		assertSame(spare, copy);
 		assertEquals(1, copy.getIndex());
 		assertEquals(391, copy.getItemId());
@@ -1027,17 +1030,138 @@ public class NativeBankCopiesTest
 		assertTrue(spare.hasMenuAction("Withdraw-5"));
 		assertEquals(0, spare.getClickMask());
 		assertEquals(1499, copy.getItemQuantity());
-		assertNull(view.proxy(children, new int[]{391, -1}, original, 7, 391, 1499, "Manta ray", original.actions));
+		assertNull(view.proxy(slots, original, 7, 391, 1499, "Manta ray", original.actions));
 		view.removeCopies();
 		assertEquals(995, spare.id);
 		assertEquals(15, spare.qty);
 		assertEquals("Original", spare.name);
 		assertEquals("Original operation", spare.actions[0]);
+		assertNull(spare.drag);
 		assertTrue(spare.hidden);
 		assertEquals(400, spare.x);
 		assertEquals(500, spare.y);
 		assertEquals(391, original.id);
 		assertEquals(1499, original.qty);
+	}
+
+	@Test
+	public void competingBankBuildRestoresCopiesAndSuspendsOurCallbacks()
+	{
+		ClientThread thread = new ClientThread()
+		{
+			@Override
+			public void invokeAtTickEnd(Runnable task)
+			{
+				// The native build is driven explicitly by this fixture.
+			}
+		};
+		IndependentBankView view = new IndependentBankView(null, thread,
+				() -> fail("The test controls the timing of the Bank build"), id -> id);
+		NativeWidget spare = new NativeWidget(1, true, 995);
+		view.select(new int[]{391}, id -> id == 391);
+		assertTrue(view.showing());
+		assertSame(spare, view.placeholder(view.freeSlots(new Widget[]{spare}, new int[]{-1}), 0, 391));
+
+		view.prepareBuild(true);
+		assertTrue(view.active());
+		assertFalse(view.showing());
+		assertEquals(995, spare.getItemId());
+		assertNull(spare.drag);
+		assertEquals(0, view.placeholders().length);
+		view.callback(null);
+		view.arrange();
+
+		view.prepareBuild(false);
+		assertTrue(view.showing());
+	}
+
+	@Test
+	public void activeLayoutFailureQueuesOneNativeRecoveryEvenIfRecoveryAlsoFails()
+	{
+		java.util.Deque<Runnable> queued = new java.util.ArrayDeque<>();
+		ClientThread thread = new ClientThread()
+		{
+			@Override
+			public void invokeAtTickEnd(Runnable task)
+			{
+				queued.addLast(task);
+			}
+		};
+		NativeWidget real = new NativeWidget(0, true, 391);
+		int[] builds = {0};
+		AssertionError recoveryError = new AssertionError("Native rebuild failed");
+		IndependentBankView view = new IndependentBankView(null, thread, () ->
+		{
+			if (++builds[0] == 2)
+			{
+				real.x = 400;
+				real.y = 500;
+				throw recoveryError;
+			}
+		}, id -> id);
+		java.util.List<Throwable> errors = new java.util.ArrayList<>();
+		view.onFailure(errors::add);
+		view.select(new int[]{391}, id -> id == 391);
+		queued.removeFirst().run();
+		real.x = 51;
+		real.y = 36;
+		AssertionError layoutError = new AssertionError("Layout interrupted after moving a real slot");
+		view.failLayout(layoutError);
+		assertFalse(view.active());
+		assertEquals(1, queued.size());
+		queued.removeFirst().run();
+		assertEquals(400, real.x);
+		assertEquals(500, real.y);
+		assertEquals(java.util.List.of(layoutError, recoveryError), errors);
+		assertTrue(queued.isEmpty());
+	}
+
+	@Test
+	public void restoreAssertionStillRestoresOtherCopiesAndPausesTheView()
+	{
+		AssertionError failure = new AssertionError("Native widget is no longer available");
+		NativeWidget invalid = new NativeWidget(0, true, 995)
+		{
+			@Override
+			public void revalidate()
+			{
+				if (hidden)
+					throw failure;
+			}
+		};
+		NativeWidget healthy = new NativeWidget(1, true, 996);
+		Widget[] children = {invalid, healthy};
+		IndependentBankView view = new IndependentBankView(null, null, null, id -> id);
+		java.util.List<Throwable> errors = new java.util.ArrayList<>();
+		view.onFailure(errors::add);
+		Deque<Widget> slots = view.freeSlots(children, new int[]{-1, -1});
+		assertSame(invalid, view.placeholder(slots, 0, 391));
+		assertSame(healthy, view.placeholder(slots, 1, 392));
+		assertNull(view.placeholder(slots, 2, 393));
+		view.removeCopies();
+		assertEquals(java.util.List.of(failure), errors);
+		assertEquals(996, healthy.getItemId());
+		assertNull(healthy.drag);
+		assertFalse(view.active());
+		view.removeCopies();
+		assertEquals(1, errors.size());
+	}
+
+	@Test
+	public void missingItemPlaceholderBorrowsDragWithoutWithdrawalActions()
+	{
+		NativeWidget spare = new NativeWidget(1, true, 995);
+		IndependentBankView view = new IndependentBankView(null, null, null, id -> id);
+		assertSame(spare, view.placeholder(view.freeSlots(new Widget[]{spare}, new int[]{-1}), 9, 391));
+		assertEquals(391, spare.getItemId());
+		assertEquals(120, spare.opacity);
+		assertNotNull(spare.drag);
+		assertNull(spare.op);
+		assertFalse(spare.hasMenuAction("Withdraw-1"));
+		view.removeCopies();
+		assertEquals(995, spare.getItemId());
+		assertNull(spare.drag);
+		assertArrayEquals(new Object[]{99}, spare.op);
 	}
 
 	@Test

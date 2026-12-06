@@ -19,6 +19,21 @@ public class BankPauseAndCosmeticTest
 	}
 
 	@Test
+	public void positionsResolveEachIdOnceAndKeepDuplicateAndFallbackSlots()
+	{
+		int[] layout = {20, -1, 10, 20};
+		int[] bank = {10, 20, 20, 30, -1, 30};
+		int[] calls = {0};
+		int[] positions = BankViewPlan.positions(bank, layout, id ->
+		{
+			++calls[0];
+			return id;
+		});
+		assertArrayEquals(new int[]{2, 0, 3, 4, -1, 5}, positions);
+		assertEquals(8, calls[0]);
+	}
+
+	@Test
 	public void normalBankPauseRetainsLoadoutUntilExplicitReturnOrReopen()
 	{
 		BankFilterTest.FakeBank bank = new BankFilterTest.FakeBank();
@@ -27,7 +42,7 @@ public class BankPauseAndCosmeticTest
 		f.select(setup());
 		f.pause();
 		assertNull(bank.active);
-		assertTrue(f.apply().startsWith("Showing your Bank"));
+		assertTrue(f.apply().startsWith(StudioBankFilter.SHOWING_ALL));
 		assertNull(bank.active);
 		f.apply(true);
 		assertEquals("studio", bank.active);

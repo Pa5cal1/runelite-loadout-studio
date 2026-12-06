@@ -12,6 +12,8 @@ import java.util.UUID;
 public final class SetupLibrary
 {
 	public int version = 1;
+	static final int MAX_SETUPS = 1_000;
+	static final int MAX_SECTIONS = 100;
 	public List<Section> sections = new ArrayList<>();
 	public List<Entry> setups = new ArrayList<>();
 	public static final class Section
@@ -37,10 +39,18 @@ public final class SetupLibrary
 		{
 			portable = p.deepCopy();
 		}
+
+		static Entry imported(JsonObject p)
+		{
+			Entry entry = new Entry(p);
+			JsonObject setup = SetupCodec.setup(p);
+			entry.favorite = setup.has("fv") && setup.get("fv").getAsBoolean();
+			return entry;
+		}
 	}
 	public void validate()
 	{
-		if (version != 1 || sections == null || setups == null || sections.size() > 100 || setups.size() > 200)
+		if (version != 1 || sections == null || setups == null || sections.size() > MAX_SECTIONS || setups.size() > MAX_SETUPS)
 			throw new IllegalArgumentException("Unsupported or excessive library.");
 		Set<String> ids = new HashSet<>(), sectionIds = new HashSet<>();
 		for (Section section : sections)
@@ -63,8 +73,8 @@ public final class SetupLibrary
 	{
 		validate();
 		String text = gson.toJson(this);
-		if (text.length() > 1_000_000)
-			throw new IllegalArgumentException("Library is full. Export a backup.");
+		if (text.length() > SetupCodec.MAX_TEXT)
+			throw new IllegalArgumentException("Library data exceeds the storage size limit. Export a backup before removing unused setups.");
 		return text;
 	}
 
@@ -88,7 +98,16 @@ public final class SetupLibrary
 		SetupLibrary result = gson.fromJson(text, SetupLibrary.class);
 		if (result == null)
 			throw new IllegalArgumentException("Invalid library.");
+		if (result.setups != null)
+			for (Entry entry : result.setups)
+				if (entry != null)
+					SetupCodec.trimStoredBoltPouch(entry.portable);
 		result.validate();
+		for (Entry entry : result.setups)
+		{
+			SetupCodec.normalizeOptionalContainers(entry.portable);
+			SetupCodec.defaultHighlight(entry.portable, true);
+		}
 		return result;
 	}
 

@@ -10,17 +10,17 @@ import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.widgets.JavaScriptCallback;
 import net.runelite.api.widgets.Widget;
 import net.runelite.client.callback.ClientThread;
-import net.runelite.client.plugins.bank.BankSearch;
 
 /** Independent Bank view. Copies reuse native actions and route to the real Bank slot. */
 final class IndependentBankView
 {
 	private final Client client;
 	private final ClientThread thread;
-	private final BankSearch search;
+	private final Runnable rebuildNativeBank;
 	private final IntUnaryOperator canonical;
 
-	private boolean active, rebuildQueued;
+	private boolean active, competingFilter, rebuildQueued;
+	private long layoutRevision;
 	private int[] cells = new int[0], placeholders = new int[0];
 	private IntPredicate matches = id -> false;
 	private Runnable changed = () ->
@@ -33,6 +33,7 @@ final class IndependentBankView
 	private final Map<Widget, CopyState> copies = new IdentityHashMap<>();
 	private final Map<Integer, Integer> copyIds = new HashMap<>();
 	private final Map<Integer, StudioPotionStorage.Potion> storageCopies = new HashMap<>();
+	private final Set<Integer> placeholderCopies = new HashSet<>();
 	private StudioPotionStorage potions;
 	void potions(StudioPotionStorage value)
 	{
@@ -83,58 +84,101 @@ final class IndependentBankView
 	}
 	void removeCopies()
 	{
+		Throwable error = restoreCopies();
+		if (error != null)
+			failLayout(error);
+	}
+
+	private Throwable restoreCopies()
+	{
+		layoutRevision++;
+		Throwable failure = null;
 		for (Map.Entry<Widget, CopyState> copy : copies.entrySet())
-			copy.getValue().restore(copy.getKey());
+		{
+			try
+			{
+				copy.getKey().setOnDragCompleteListener((Object[]) null);
+				copy.getValue().restore(copy.getKey());
+			}
+			catch (RuntimeException | AssertionError error)
+			{
+				if (failure == null)
+					failure = error;
+			}
+		}
 		copies.clear();
 		copyIds.clear();
 		storageCopies.clear();
+		placeholderCopies.clear();
+		return failure;
 	}
 
-	Widget proxy(Widget[] children, int[] ids, Widget source, int position, int id, int quantity, String name,
+	Deque<Widget> freeSlots(Widget[] children, int[] ids)
+	{
+		Deque<Widget> slots = new ArrayDeque<>();
+		for (int index = 0; index < children.length; index++)
+			if (ids[index] <= 0 && reusable(children[index]))
+				slots.addLast(children[index]);
+		return slots;
+	}
+
+	private boolean reusable(Widget widget)
+	{
+		return widget != null && !copies.containsKey(widget)
+				&& widget.getType() == net.runelite.api.widgets.WidgetType.GRAPHIC && widget.getOriginalHeight() == 32;
+	}
+
+	Widget proxy(Deque<Widget> slots, Widget source, int position, int id, int quantity, String name,
 			String[] actions)
 	{
-		for (int index = 0; index < children.length; index++)
+		Widget w = slots.pollFirst();
+		if (w == null)
+			return null;
+		copies.put(w, new CopyState(w));
+		copyIds.put(w.getIndex(), id);
+		w.setItemId(id);
+		w.setItemQuantity(quantity);
+		w.setItemQuantityMode(net.runelite.api.widgets.ItemQuantityMode.STACKABLE);
+		w.setName(name);
+		w.setOpacity(0);
+		w.clearActions();
+		if (actions != null)
+			for (int i = 0; i < actions.length; i++)
+				if (actions[i] != null)
+					w.setAction(i, actions[i]);
+		// Retain this native slot's server-provided operation permissions.
+		w.setOriginalX(51 + (position % 8) * 48);
+		w.setOriginalY((position / 8) * 36);
+		w.setHidden(false);
+		if (source != null)
 		{
-			Widget w = children[index];
-			if (w == null || ids[index] > 0 || copies.containsKey(w)
-					|| w.getType() != net.runelite.api.widgets.WidgetType.GRAPHIC || w.getOriginalHeight() != 32)
-				continue;
-			copies.put(w, new CopyState(w));
-			copyIds.put(w.getIndex(), id);
-			w.setItemId(id);
-			w.setItemQuantity(quantity);
-			w.setItemQuantityMode(net.runelite.api.widgets.ItemQuantityMode.STACKABLE);
-			w.setName(name);
-			w.setOpacity(0);
-			w.clearActions();
-			if (actions != null)
-				for (int i = 0; i < actions.length; i++)
-					if (actions[i] != null)
-						w.setAction(i, actions[i]);
-			// Retain this native slot's server-provided operation permissions.
-			w.setOriginalX(51 + (position % 8) * 48);
-			w.setOriginalY((position / 8) * 36);
-			w.setHidden(false);
-			if (source != null)
-			{
-				w.setOnOpListener(source.getOnOpListener());
-				w.setBorderType(source.getBorderType());
-			}
-			w.setOnDragCompleteListener(
-					(JavaScriptCallback) e -> drop(client.getWidget(InterfaceID.Bankmain.ITEMS), position, id));
-			w.revalidate();
-			return w;
+			w.setOnOpListener(source.getOnOpListener());
+			w.setBorderType(source.getBorderType());
 		}
-		return null;
+		long revision = layoutRevision;
+		w.setOnDragCompleteListener((JavaScriptCallback) e ->
+		{
+			// A copy borrows a hidden Bank slot; never let its native drag act on that hidden item.
+			client.setDraggedOnWidget(null);
+			if (revision == layoutRevision && showing())
+				drop(client.getWidget(InterfaceID.Bankmain.ITEMS), position, id);
+		});
+		w.revalidate();
+		return w;
 	}
 
 	void rewrite(net.runelite.api.events.MenuOptionClicked event)
 	{
-		if (!active || event.getParam1() != InterfaceID.Bankmain.ITEMS || !copyIds.containsKey(event.getParam0()))
+		if (!showing() || event.getParam1() != InterfaceID.Bankmain.ITEMS || !copyIds.containsKey(event.getParam0()))
 			return;
 		if (event.getMenuAction() != net.runelite.api.MenuAction.CC_OP
 				&& event.getMenuAction() != net.runelite.api.MenuAction.CC_OP_LOW_PRIORITY)
 			return;
+		if (placeholderCopies.contains(event.getParam0()))
+		{
+			event.consume();
+			return;
+		}
 		int id = copyIds.get(event.getParam0());
 		StudioPotionStorage.Potion potion = storageCopies.get(event.getParam0());
 		if (potion != null)
@@ -180,17 +224,33 @@ final class IndependentBankView
 		this.failed = failed;
 	}
 
-	IndependentBankView(Client client, ClientThread thread, BankSearch search, IntUnaryOperator canonical)
+	IndependentBankView(Client client, ClientThread thread, Runnable rebuildNativeBank, IntUnaryOperator canonical)
 	{
 		this.client = client;
 		this.thread = thread;
-		this.search = search;
+		this.rebuildNativeBank = rebuildNativeBank;
 		this.canonical = canonical;
 	}
 
 	boolean active()
 	{
 		return active;
+	}
+
+	boolean showing()
+	{
+		return active && !competingFilter;
+	}
+
+	void prepareBuild(boolean competing)
+	{
+		competingFilter = competing;
+		removeCopies();
+		if (competing)
+		{
+			placeholders = new int[0];
+			displayedStock.clear();
+		}
 	}
 
 	int[] layout()
@@ -200,7 +260,7 @@ final class IndependentBankView
 
 	int[] placeholders()
 	{
-		return active ? placeholders.clone() : new int[0];
+		return showing() ? placeholders.clone() : new int[0];
 	}
 
 	void onChanged(Runnable changed)
@@ -211,6 +271,7 @@ final class IndependentBankView
 	void select(int[] layout, IntPredicate predicate)
 	{
 		cells = layout.clone();
+		layoutRevision++;
 		placeholders = new int[0];
 		displayedStock.clear();
 		matches = predicate;
@@ -239,30 +300,58 @@ final class IndependentBankView
 			rebuildQueued = false;
 			try
 			{
-				search.layoutBank();
+				rebuildNativeBank.run();
 			}
 			catch (RuntimeException | AssertionError error)
 			{
-				active = false;
-				placeholders = new int[0];
-				failed.accept(error);
+				failLayout(error);
 			}
 		});
 	}
 
 	void callback(ScriptCallbackEvent event)
 	{
+		if (!showing())
+			return;
 		Widget bank = client.getWidget(InterfaceID.Bankmain.ITEMS);
-		if (!active || bank == null || bank.isHidden())
+		if (bank == null || bank.isHidden())
 			return;
 		BankViewPlan.callback(event.getEventName(), client.getIntStack(), client.getIntStackSize(), matches);
 	}
 
 	void arrange()
 	{
-		if (!active)
+		try
+		{
+			arrangeItems();
+		}
+		catch (RuntimeException | AssertionError error)
+		{
+			failLayout(error);
+		}
+	}
+
+	void failLayout(Throwable error)
+	{
+		boolean wasActive = active;
+		active = false;
+		placeholders = new int[0];
+		displayedStock.clear();
+		Throwable restoreError = restoreCopies();
+		if (restoreError != null && restoreError != error)
+			error.addSuppressed(restoreError);
+		if (wasActive)
+			rebuild();
+		failed.accept(error);
+	}
+
+	private void arrangeItems()
+	{
+		if (!showing())
 			return;
 		removeCopies();
+		if (!showing())
+			return;
 		Widget container = client.getWidget(InterfaceID.Bankmain.ITEMS);
 		if (container == null || container.isHidden() || container.getChildren() == null)
 			return;
@@ -276,7 +365,7 @@ final class IndependentBankView
 		}
 		displayedStock.clear();
 		displayedStock.putAll(BankViewPlan.stock(ids, amounts, canonical));
-		int[] positions = BankViewPlan.positions(ids, cells, canonical);
+		int[] positions = BankViewPlan.positions(ids, cells, canonical, amounts);
 		int last = -1;
 		for (int child = 0; child < children.length; child++)
 		{
@@ -291,11 +380,17 @@ final class IndependentBankView
 			item.setOriginalY((pos / 8) * 36);
 			item.revalidate();
 			final int source = pos;
-			item.setOnDragCompleteListener((JavaScriptCallback) e -> drop(container, source, item.getItemId()));
+			long revision = layoutRevision;
+			item.setOnDragCompleteListener((JavaScriptCallback) e ->
+			{
+				if (revision == layoutRevision && showing())
+					drop(container, source, item.getItemId());
+			});
 		}
 		placeholders = BankViewPlan.placeholders(cells, positions);
+		Deque<Widget> slots = freeSlots(children, ids);
 		int[] duplicateSources = BankViewPlan.duplicateSources(ids, amounts, cells, positions, canonical);
-		for (int pos = 0; pos < duplicateSources.length; pos++)
+		for (int pos = 0; pos < duplicateSources.length && !slots.isEmpty(); pos++)
 			if (duplicateSources[pos] >= 0)
 			{
 				Widget source = children[duplicateSources[pos]];
@@ -303,7 +398,7 @@ final class IndependentBankView
 						client.getVarbitValue(net.runelite.api.gameval.VarbitID.BANK_QUANTITY_TYPE),
 						client.getVarbitValue(net.runelite.api.gameval.VarbitID.BANK_REQUESTEDQUANTITY),
 						source.getActions());
-				if (proxy(children, ids, source, pos, source.getItemId(), source.getItemQuantity(), source.getName(),
+				if (proxy(slots, source, pos, source.getItemId(), source.getItemQuantity(), source.getName(),
 						actions) != null)
 					placeholders[pos] = -1;
 			}
@@ -324,13 +419,16 @@ final class IndependentBankView
 					if (potion == null)
 						continue;
 					for (int source = 0; source < positions.length; source++)
-						if (positions[source] == pos && amounts[source] == 0)
+						if (positions[source] == pos && amounts[source] == 0 && ids[source] > 0)
 						{
-							children[source].setHidden(true);
+							Widget item = children[source];
+							item.setHidden(true);
 							ids[source] = -1;
+							if (reusable(item))
+								slots.addLast(item);
 						}
 					int actual = potion.itemId(), quantity = potion.count();
-					Widget copy = proxy(children, ids, null, pos, actual, quantity, potions.name(actual),
+					Widget copy = proxy(slots, null, pos, actual, quantity, potions.name(actual),
 							StudioPotionStorage.actions(
 									client.getVarbitValue(net.runelite.api.gameval.VarbitID.BANK_QUANTITY_TYPE),
 									client.getVarbitValue(net.runelite.api.gameval.VarbitID.BANK_REQUESTEDQUANTITY),
@@ -345,15 +443,34 @@ final class IndependentBankView
 						displayedStock.put(canonical.applyAsInt(cells[pos]), quantity);
 					}
 				}
+		for (int pos = 0; pos < placeholders.length && !slots.isEmpty(); pos++)
+			if (placeholders[pos] > 0)
+			{
+				Widget copy = placeholder(slots, pos, placeholders[pos]);
+				if (copy != null)
+					placeholders[pos] = -1;
+			}
 		int height = Math.max(container.getHeight(), ((Math.max(last, cells.length - 1) / 8) + 1) * 36);
 		container.setScrollHeight(height);
 		container.setScrollY(Math.max(0, Math.min(container.getScrollY(), height - container.getHeight())));
 		container.revalidate();
 	}
 
+	Widget placeholder(Deque<Widget> slots, int position, int id)
+	{
+		Widget copy = proxy(slots, null, position, id, 1, "", null);
+		if (copy != null)
+		{
+			placeholderCopies.add(copy.getIndex());
+			copy.setOpacity(120);
+			copy.setOnOpListener((Object[]) null);
+		}
+		return copy;
+	}
+
 	private void drop(Widget container, int from, int realId)
 	{
-		if (!active || container == null)
+		if (!showing() || container == null)
 			return;
 		net.runelite.api.Point mouse = client.getMouseCanvasPosition();
 		Rectangle bounds = container.getBounds();

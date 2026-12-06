@@ -63,6 +63,7 @@ final class OwnedGear
 	{
 		List<Proposal> result = new ArrayList<>();
 		JsonObject setup = SetupCodec.setup(portable);
+		Map<String, Long> claimed = new HashMap<>();
 		for (String key : new String[]{"eq", "inv"})
 		{
 			JsonArray array = setup.getAsJsonArray(key);
@@ -72,12 +73,25 @@ final class OwnedGear
 				int id = SetupCodec.id(raw);
 				boolean pouchUpgrade = EquipmentVariants.runePouch(id) && amounts.keySet().stream()
 						.anyMatch(other -> EquipmentVariants.divinePouch(other) && count(other) > 0);
-				if (id < 1 || count(id) > 0 && !pouchUpgrade)
+				if (id < 1 || SlotPreferences.required(raw))
 					continue;
 				JsonObject expected = raw.getAsJsonObject();
-				if (!pouchUpgrade && expected.has("f") && expected.get("f").getAsBoolean() && amounts.keySet().stream()
-						.anyMatch(other -> SetupVariationMapping.fuzzy(other) == SetupVariationMapping.fuzzy(id)))
+				long available = amounts.entrySet().stream()
+						.filter(entry -> EquipmentVariants.wornBase(entry.getKey()) == EquipmentVariants.wornBase(id)
+								|| expected.has("f") && expected.get("f").getAsBoolean()
+								&& SetupVariationMapping.fuzzy(entry.getKey()) == SetupVariationMapping.fuzzy(id))
+						.mapToLong(Map.Entry::getValue).sum();
+				boolean quantityRequired = expected.has("sc") && !expected.get("sc").getAsString().equals("None")
+						&& !expected.get("sc").getAsString().equals("Greater_Than") && !SetupCodec.unlimited(raw);
+				long need = quantityRequired ? Math.max(1, SetupCodec.quantity(raw)) : 1;
+				boolean fuzzy = expected.has("f") && expected.get("f").getAsBoolean();
+				String demandKey = fuzzy ? "f:" + SetupVariationMapping.fuzzy(id) : "e:" + EquipmentVariants.wornBase(id);
+				long earlier = claimed.getOrDefault(demandKey, 0L);
+				if (!pouchUpgrade && available >= earlier + need)
+				{
+					claimed.put(demandKey, earlier + need);
 					continue;
+				}
 				LinkedHashMap<Integer, StudioPanel.ItemInfo> candidates = new LinkedHashMap<>();
 				for (StudioPanel.ItemInfo owned : items.values())
 					if (owned.id != id && count(owned.id) > 0 && EquipmentVariants.alternative(owned.id, id)
@@ -118,9 +132,15 @@ final class OwnedGear
 					}
 					reason = "Same gear/supply group; review requirements and healing";
 				}
-				if (!candidates.isEmpty())
+				candidates.keySet().removeIf(candidate -> SlotPreferences.excluded(expected, candidate)
+						|| !EquipmentVariants.usableReplacement(candidate, id));
+				StudioPanel.ItemInfo pinned = candidates.remove(SlotPreferences.pin(expected));
+				List<StudioPanel.ItemInfo> ranked = new ArrayList<>(candidates.values());
+				if (pinned != null)
+					ranked.add(0, pinned);
+				if (!ranked.isEmpty())
 					result.add(new Proposal(key, i, raw,
-							new ArrayList<>(candidates.values()).subList(0, Math.min(5, candidates.size())), reason));
+							ranked.subList(0, Math.min(5, ranked.size())), reason));
 			}
 		}
 		return result;
@@ -138,12 +158,15 @@ final class OwnedGear
 		});
 		Map<Integer, Long> needed = new LinkedHashMap<>();
 		JsonObject setup = SetupCodec.setup(portable);
-		for (String key : new String[]{"eq", "inv"})
+		for (String key : new String[]{"eq", "inv", "rp", "qv", "bp"})
 		{
-			JsonArray slots = setup.getAsJsonArray(key);
+			JsonArray slots = setup.has(key) && setup.get(key).isJsonArray()
+					? setup.getAsJsonArray(key) : new JsonArray();
 			for (int i = 0; i < slots.size(); i++)
 			{
 				JsonElement before = slots.get(i);
+				if (key.equals("rp"))
+					before = SetupCodec.effectivePouch(before);
 				StudioPanel.ItemInfo replacement = replacements.get(key + ":" + i);
 				int id = replacement == null ? SetupCodec.id(before) : replacement.id;
 				if (targets.containsKey(id))

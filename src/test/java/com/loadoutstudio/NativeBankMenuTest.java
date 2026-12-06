@@ -23,8 +23,10 @@ public class NativeBankMenuTest
 
 		public MenuEntry createMenuEntry(int index)
 		{
+			if (entries.size() >= (depth == 0 ? 500 : 64))
+				throw new IllegalStateException("Native menu is full");
 			Entry e = new Entry(this);
-			entries.add(e);
+			entries.add(index < 0 ? entries.size() : index, e);
 			return e;
 		}
 
@@ -265,14 +267,16 @@ public class NativeBankMenuTest
 		NativeMenu root = new NativeMenu(0);
 		MenuEntry nativeEntry = root.createMenuEntry(-1).setOption("Show worn items").setType(MenuAction.CC_OP);
 		List<String> opened = new ArrayList<>();
-		StudioBankMenu.add(root, true, true,
-				Arrays.asList(new StudioPanel.QuickLink("one", "First"), new StudioPanel.QuickLink("two", "Second")),
+		StudioBankMenu.add(root, true, true, true,
+				Collections.singletonList(new StudioPanel.BankSection("Bossing",
+						Arrays.asList(new StudioPanel.QuickLink("one", "First"),
+								new StudioPanel.QuickLink("two", "Second")))),
 				action ->
 				{
 				}, opened::add);
 		assertSame(nativeEntry, root.getMenuEntries()[0]);
 		NativeMenu sub = root.find("Loadout:").sub;
-		assertEquals(7, sub.entries.size());
+		assertEquals(4, sub.entries.size());
 		for (MenuEntry parent : root.entries)
 			if (parent.getSubMenu() != null)
 				for (MenuEntry entry : parent.getSubMenu().getMenuEntries())
@@ -281,8 +285,9 @@ public class NativeBankMenuTest
 					assertNotNull(entry.onClick());
 				}
 		sub.find("Layout: Preset");
+		root.find("Show bank");
 		sub.find("Layout: Zigzag (bottom first)");
-		root.find("Loadout setups:").sub.find("Open: Second").click();
+		root.find("Loadout setups: Bossing").sub.find("Open: Second").click();
 		assertEquals(Collections.singletonList("two"), opened);
 	}
 
@@ -298,37 +303,89 @@ public class NativeBankMenuTest
 			SetupCodec.rebuildLayout(p);
 			panel.newDraft(p);
 			NativeMenu root = new NativeMenu(0);
-			StudioBankMenu.add(root, true, true, Collections.emptyList(), a -> a.accept(panel), id -> fail());
+			StudioBankMenu.add(root, true, false, true, Collections.emptyList(), a -> a.accept(panel), id -> fail());
 			NativeMenu menu = root.find("Loadout:").sub;
 			menu.find("Layout: Zigzag (bottom first)").click();
 			assertTrue(host.explicit);
 			assertEquals(BankLayouts.generate(p, BankLayouts.Mode.ZIGZAG, true), host.selectedBankSetup.get("layout"));
 			menu.find("Clear filter").click();
 			assertFalse(SetupCodec.setup(host.selectedBankSetup).get("fb").getAsBoolean());
-			menu.find("Return to loadout").click();
+			root.find("Return to loadout").click();
 			assertTrue(SetupCodec.setup(host.selectedBankSetup).get("fb").getAsBoolean());
 			panel.dispose();
 		});
 	}
 
 	@Test
+	public void largeSectionsKeepEverySetupInRootLevelPages()
+	{
+		NativeMenu root = new NativeMenu(0);
+		List<StudioPanel.QuickLink> setups = new ArrayList<>();
+		for (int i = 1; i <= 31; i++)
+			setups.add(new StudioPanel.QuickLink("id" + i, "Setup " + i));
+		List<String> opened = new ArrayList<>();
+		StudioBankMenu.add(root, false, false, false,
+				Collections.singletonList(new StudioPanel.BankSection("Clues", setups)), action -> fail(), opened::add);
+		assertEquals(15, root.find("Loadout setups: Clues (1–15)").sub.entries.size());
+		assertEquals(15, root.find("Loadout setups: Clues (16–30)").sub.entries.size());
+		root.find("Loadout setups: Clues (31–31)").sub.find("Open: Setup 31").click();
+		assertEquals(Collections.singletonList("id31"), opened);
+	}
+
+	@Test
+	public void crowdedRootPreservesTheNativeActionAndDoesNotExceedCapacity()
+	{
+		NativeMenu root = new NativeMenu(0);
+		for (int i = 0; i < 499; i++)
+			root.createMenuEntry(-1).setOption("Existing " + i);
+		MenuEntry worn = root.getMenuEntries()[498].setOption("Show worn items").setType(MenuAction.CC_OP);
+		List<StudioPanel.BankSection> sections = List.of(new StudioPanel.BankSection("Raids",
+				List.of(new StudioPanel.QuickLink("cox", "CoX"))));
+		StudioBankMenu.add(root, true, true, true, sections, action ->
+		{
+		}, id -> fail());
+		assertEquals(500, root.entries.size());
+		assertSame(worn, root.entries.get(499));
+		root.find("Show bank");
+		StudioBankMenu.add(root, true, true, true, sections, action -> fail(), id -> fail());
+		assertEquals(500, root.entries.size());
+	}
+
+	@Test
 	public void menuTogglesKeepOnlyAllowedActionsAndNoSelectionCanStillOpenASavedSetup()
 	{
 		NativeMenu root = new NativeMenu(0);
-		StudioBankMenu.add(root, true, false, Collections.emptyList(), a ->
+		StudioBankMenu.add(root, true, false, false, Collections.emptyList(), a ->
 		{
 		}, id ->
 		{
 		});
-		assertEquals(4, root.find("Loadout:").sub.entries.size());
+		assertEquals(1, root.find("Loadout:").sub.entries.size());
+		root.find("Return to loadout");
 		NativeMenu empty = new NativeMenu(0);
-		StudioBankMenu.add(empty, false, true, Collections.emptyList(), a -> fail(), id -> fail());
+		StudioBankMenu.add(empty, false, false, true, Collections.emptyList(), a -> fail(), id -> fail());
 		assertEquals(0, empty.entries.size());
 		NativeMenu links = new NativeMenu(0);
 		List<String> opened = new ArrayList<>();
-		StudioBankMenu.add(links, false, false,
-				Collections.singletonList(new StudioPanel.QuickLink("saved", "Saved setup")), a -> fail(), opened::add);
-		links.find("Loadout setups:").sub.find("Open: Saved setup").click();
-		assertEquals(Collections.singletonList("saved"), opened);
+		SetupLibrary library = new SetupLibrary();
+		SetupLibrary.Section section = new SetupLibrary.Section("Skilling");
+		library.sections.add(section);
+		library.sections.add(new SetupLibrary.Section("Empty"));
+		for (int i = 0; i < 8; i++)
+		{
+			SetupLibrary.Entry entry = new SetupLibrary.Entry(SetupCodec.blank("Setup " + i));
+			entry.section = section.id;
+			entry.archived = i == 7;
+			library.setups.add(entry);
+		}
+		SetupLibrary.Entry unfiled = new SetupLibrary.Entry(SetupCodec.blank("Unfiled setup"));
+		library.setups.add(unfiled);
+		StudioBankMenu.add(links, false, false, false, StudioPanel.bankSections(library), a -> fail(), opened::add);
+		assertEquals(2, links.entries.size());
+		NativeMenu skilling = links.find("Loadout setups: Skilling").sub;
+		assertEquals(7, skilling.entries.size());
+		skilling.find("Open: Setup 6").click();
+		links.find("Loadout setups: Unfiled").sub.find("Open: Unfiled setup").click();
+		assertEquals(Arrays.asList(library.setups.get(6).id, unfiled.id), opened);
 	}
 }

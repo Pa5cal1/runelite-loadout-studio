@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 import okhttp3.Call;
 import okhttp3.Callback;
+import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -31,15 +32,18 @@ public final class WikiClient
 				return t;
 			});
 	private final java.util.Map<String, CacheEntry> cache = new java.util.LinkedHashMap<>(16, 0.75f, true);
+	private final java.util.Map<String, java.util.List<String>> cacheTitles = new java.util.HashMap<>();
 	private final java.util.Map<String, Job> jobs = new java.util.HashMap<>();
 	private final java.util.ArrayDeque<Job> queue = new java.util.ArrayDeque<>();
-	private final java.util.ArrayDeque<Long> starts = new java.util.ArrayDeque<>();
 	private java.util.concurrent.ScheduledFuture<?> scheduled;
 	private final long interval;
-	private long nextRequest, cooldown;
+	private final Limits limits;
 	private boolean busy;
 	private volatile boolean closed;
-	private static final String USER_AGENT = "LoadoutStudio/0.9.1-rc.12 (https://github.com/Pa5cal1/runelite-loadout-studio; RuneLite)";
+	/** Keep in step with {@code version} in build.gradle; a test checks this. */
+	static final String VERSION = "0.9.1-rc.18";
+	static final String USER_AGENT = "LoadoutStudio/" + VERSION
+			+ " (https://github.com/Pa5cal1/runelite-loadout-studio; RuneLite)";
 	interface Store
 	{
 		String load() throws IOException;
@@ -74,6 +78,11 @@ public final class WikiClient
 			stale = System.currentTimeMillis() > entry.until;
 		}
 	}
+	/** Marks a caller that no longer needs its page result. */
+	private static final class Ticket
+	{
+		volatile boolean cancelled;
+	}
 	private static final class Job
 	{
 		final String url;
@@ -81,12 +90,65 @@ public final class WikiClient
 		final long ttl;
 		final boolean refresh;
 		final java.util.List<BiConsumer<Reply, String>> callbacks = new java.util.ArrayList<>();
+		final java.util.List<Ticket> tickets = new java.util.ArrayList<>();
 		Job(String url, int limit, long ttl, boolean refresh)
 		{
 			this.url = url;
 			this.limit = limit;
 			this.ttl = ttl;
 			this.refresh = refresh;
+		}
+
+		void add(Ticket ticket, BiConsumer<Reply, String> callback)
+		{
+			tickets.add(ticket);
+			callbacks.add(callback);
+		}
+
+		boolean abandoned()
+		{
+			if (refresh || tickets.isEmpty())
+				return false;
+			for (Ticket ticket : tickets)
+				if (ticket == null || !ticket.cancelled)
+					return false;
+			return true;
+		}
+	}
+
+	/**
+	 * Request spacing, rolling-minute starts and the Retry-After cooldown. One instance can outlive a client so a
+	 * plugin restart does not reset them.
+	 */
+	static final class Limits
+	{
+		private final java.util.ArrayDeque<Long> starts = new java.util.ArrayDeque<>();
+		private long nextRequest, cooldown;
+
+		synchronized long cooldownUntil()
+		{
+			return cooldown;
+		}
+
+		synchronized void pauseUntil(long until)
+		{
+			cooldown = Math.max(cooldown, until);
+		}
+
+		synchronized long due(long now)
+		{
+			while (!starts.isEmpty() && now - starts.peekFirst() >= 60000)
+				starts.removeFirst();
+			long due = Math.max(now, nextRequest);
+			if (starts.size() >= 10)
+				due = Math.max(due, starts.peekFirst() + 60000);
+			return due;
+		}
+
+		synchronized void started(long now, long interval)
+		{
+			starts.addLast(now);
+			nextRequest = now + interval;
 		}
 	}
 	public WikiClient(OkHttpClient injected, com.google.gson.Gson gson)
@@ -101,18 +163,25 @@ public final class WikiClient
 
 	WikiClient(OkHttpClient injected, com.google.gson.Gson gson, long interval, Store store)
 	{
-		this.gson = gson;
-		this.interval = interval;
-		this.store = store;
-		http = injected.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
-				.callTimeout(25, TimeUnit.SECONDS).build();
+		this(injected, gson, interval, store, () -> 0, new Limits());
 	}
 
 	WikiClient(OkHttpClient http, com.google.gson.Gson gson, long interval, Store store,
 			java.util.function.IntSupplier refreshDays)
 	{
-		this(http, gson, interval, store);
+		this(http, gson, interval, store, refreshDays, new Limits());
+	}
+
+	WikiClient(OkHttpClient injected, com.google.gson.Gson gson, long interval, Store store,
+			java.util.function.IntSupplier refreshDays, Limits limits)
+	{
+		this.gson = gson;
+		this.interval = interval;
+		this.store = store;
 		this.refreshDays = refreshDays;
+		this.limits = limits;
+		http = injected.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
+				.callTimeout(25, TimeUnit.SECONDS).build();
 	}
 
 	static java.util.List<String> activityTitles(java.util.List<String> titles)
@@ -166,21 +235,8 @@ public final class WikiClient
 		{
 			loadCache();
 			java.util.Set<String> titles = new java.util.TreeSet<>();
-			for (java.util.Map.Entry<String, CacheEntry> value : cache.entrySet())
-				try
-				{
-					if (value.getKey().contains("action=opensearch"))
-						titles.addAll(searchTitles(value.getValue().text, gson));
-					else
-					{
-						Page page = pageResponse(value.getValue().text, gson);
-						if (page != null)
-							titles.add(page.title);
-					}
-				}
-				catch (RuntimeException ignored)
-				{
-				}
+			for (java.util.List<String> cached : cacheTitles.values())
+				titles.addAll(cached);
 			callback.accept(titles.stream().filter(title -> title.toLowerCase(java.util.Locale.ROOT).contains(term))
 					.limit(10).collect(java.util.stream.Collectors.toList()));
 		});
@@ -233,8 +289,7 @@ public final class WikiClient
 					if (!allowedUrl(url) || fetched < 1 || fetched > now + 60000 || until < fetched
 							|| until > fetched + 30 * 24 * 60 * 60 * 1000L)
 						continue;
-					validateResponse(url, text);
-					cache.put(url, new CacheEntry(text, fetched, until));
+					remember(url, new CacheEntry(text, fetched, until), validateResponse(url, text));
 				}
 				catch (RuntimeException ignored)
 				{
@@ -248,7 +303,14 @@ public final class WikiClient
 			diagnostics.completed(StudioDiagnostics.Operation.WIKI_CACHE_IO, StudioDiagnostics.Outcome.IO_FAILURE, 0);
 			cacheWarning = "Local Wiki cache could not be read; saved loadouts are unaffected.";
 			cache.clear();
+			cacheTitles.clear();
 		}
+	}
+
+	private void remember(String url, CacheEntry entry, java.util.List<String> titles)
+	{
+		cache.put(url, entry);
+		cacheTitles.put(url, titles);
 	}
 
 	private static boolean allowedUrl(String url)
@@ -267,16 +329,17 @@ public final class WikiClient
 		}
 	}
 
-	private void validateResponse(String url, String text)
+	/** Checks a response and returns the titles it offers for local suggestions. */
+	private java.util.List<String> validateResponse(String url, String text)
 	{
 		if (url.contains("action=opensearch"))
 		{
 			if (text.length() > 100000)
 				throw new IllegalArgumentException();
-			searchTitles(text, gson);
+			return searchTitles(text, gson);
 		}
-		else
-			pageResponse(text, gson);
+		Page page = pageResponse(text, gson);
+		return page == null ? java.util.Collections.emptyList() : java.util.Collections.singletonList(page.title);
 	}
 
 	private void trimCache()
@@ -284,10 +347,12 @@ public final class WikiClient
 		int characters = 0;
 		for (CacheEntry entry : cache.values())
 			characters += entry.text.length();
-		java.util.Iterator<CacheEntry> it = cache.values().iterator();
+		java.util.Iterator<java.util.Map.Entry<String, CacheEntry>> it = cache.entrySet().iterator();
 		while ((characters > 4_000_000 || cache.size() > 64) && it.hasNext())
 		{
-			characters -= it.next().text.length();
+			java.util.Map.Entry<String, CacheEntry> oldest = it.next();
+			characters -= oldest.getValue().text.length();
+			cacheTitles.remove(oldest.getKey());
 			it.remove();
 		}
 	}
@@ -298,8 +363,13 @@ public final class WikiClient
 			return;
 		try
 		{
-			StringBuilder data = new StringBuilder("LOADOUT-WIKI-CACHE-1\n");
-			for (java.util.Map.Entry<String, CacheEntry> value : cache.entrySet())
+			String header = "LOADOUT-WIKI-CACHE-1\n";
+			java.util.List<java.util.Map.Entry<String, CacheEntry>> recent = new java.util.ArrayList<>(cache.entrySet());
+			java.util.Collections.reverse(recent);
+			java.util.ArrayDeque<String> lines = new java.util.ArrayDeque<>();
+			long size = header.length();
+			// The loader re-inserts lines in file order, so the newest entry is kept and written last.
+			for (java.util.Map.Entry<String, CacheEntry> value : recent)
 			{
 				com.google.gson.JsonObject entry = new com.google.gson.JsonObject();
 				entry.addProperty("url", value.getKey());
@@ -309,10 +379,14 @@ public final class WikiClient
 				String line = gson.toJson(entry).replace("\n", "").replace("\r", "");
 				if (line.length() > SetupCodec.MAX_TEXT)
 					continue;
-				if (data.length() + line.length() > 4_000_000)
-					continue;
-				data.append(line).append('\n');
+				if (size + line.length() + 1 > 4_000_000)
+					break;
+				size += line.length() + 1;
+				lines.addFirst(line);
 			}
+			StringBuilder data = new StringBuilder(header);
+			for (String line : lines)
+				data.append(line).append('\n');
 			store.save(data.toString());
 			cacheWarning = "";
 		}
@@ -335,8 +409,16 @@ public final class WikiClient
 
 	private void requestJson(String url, int limit, long ttl, boolean refresh, BiConsumer<Reply, String> callback)
 	{
+		requestJson(url, limit, ttl, refresh, null, callback);
+	}
+
+	private void requestJson(String url, int limit, long ttl, boolean refresh, Ticket ticket,
+			BiConsumer<Reply, String> callback)
+	{
 		onWorker(() ->
 		{
+			if (ticket != null && ticket.cancelled)
+				return;
 			loadCache();
 			CacheEntry saved = cache.get(url);
 			long now = System.currentTimeMillis();
@@ -352,7 +434,7 @@ public final class WikiClient
 				callback.accept(new Reply(saved, true), null);
 				return;
 			}
-			if (now < cooldown)
+			if (now < limits.cooldownUntil())
 			{
 				if (!refresh && saved != null)
 				{
@@ -364,11 +446,12 @@ public final class WikiClient
 					callback.accept(null, "Wiki requests are paused. Use cached/saved setups or try later.");
 				return;
 			}
-			Job existing = jobs.get(url);
+			String requestKey = requestKey(url, refresh);
+			Job existing = jobs.get(requestKey);
 			if (existing != null)
 			{
 				diagnostics.completed(StudioDiagnostics.Operation.WIKI_COALESCED, StudioDiagnostics.Outcome.SUCCESS, 0);
-				existing.callbacks.add(callback);
+				existing.add(ticket, callback);
 				return;
 			}
 			if (jobs.size() >= 12)
@@ -377,11 +460,37 @@ public final class WikiClient
 				return;
 			}
 			Job job = new Job(url, limit, ttl, refresh);
-			job.callbacks.add(callback);
-			jobs.put(url, job);
-			queue.add(job);
+			job.add(ticket, callback);
+			jobs.put(requestKey, job);
+			synchronized (this)
+			{
+				queue.add(job);
+			}
 			schedule();
 		});
+	}
+
+	/** Drops queued, not yet sent page jobs whose callers have all been superseded. */
+	private void dropAbandoned()
+	{
+		synchronized (this)
+		{
+			java.util.Iterator<Job> it = queue.iterator();
+			while (it.hasNext())
+			{
+				Job job = it.next();
+				if (job.abandoned())
+				{
+					it.remove();
+					jobs.remove(requestKey(job.url, job.refresh));
+				}
+			}
+		}
+	}
+
+	private static String requestKey(String url, boolean refresh)
+	{
+		return refresh ? "refresh " + url : url;
 	}
 
 	private synchronized void schedule()
@@ -389,11 +498,7 @@ public final class WikiClient
 		if (closed || busy || queue.isEmpty() || scheduled != null && !scheduled.isDone())
 			return;
 		long now = System.currentTimeMillis();
-		while (!starts.isEmpty() && now - starts.peekFirst() >= 60000)
-			starts.removeFirst();
-		long due = Math.max(now, nextRequest);
-		if (starts.size() >= 10)
-			due = Math.max(due, starts.peekFirst() + 60000);
+		long due = limits.due(now);
 		scheduled = scheduler.schedule(() ->
 		{
 			synchronized (WikiClient.this)
@@ -402,8 +507,7 @@ public final class WikiClient
 				if (closed || busy || queue.isEmpty())
 					return;
 				busy = true;
-				starts.addLast(System.currentTimeMillis());
-				nextRequest = System.currentTimeMillis() + interval;
+				limits.started(System.currentTimeMillis(), interval);
 			}
 			send();
 		}, Math.max(0, due - now), TimeUnit.MILLISECONDS);
@@ -412,17 +516,27 @@ public final class WikiClient
 	private void send()
 	{
 		final long started = System.nanoTime();
-		final Job job;
+		Job next;
 		synchronized (this)
 		{
-			if (closed || queue.isEmpty())
+			do
+			{
+				next = queue.pollFirst();
+				if (next != null && next.abandoned())
+					jobs.remove(requestKey(next.url, next.refresh));
+			}
+			while (next != null && next.abandoned());
+			if (closed || next == null)
 			{
 				busy = false;
 				return;
 			}
-			job = queue.removeFirst();
 		}
-		Call call = http.newCall(new Request.Builder().url(job.url).header("User-Agent", USER_AGENT)
+		final Job job = next;
+		HttpUrl url = HttpUrl.get(job.url);
+		if (job.refresh)
+			url = url.newBuilder().setQueryParameter("maxage", "0").setQueryParameter("smaxage", "0").build();
+		Call call = http.newCall(new Request.Builder().url(url).header("User-Agent", USER_AGENT)
 				.header("Cache-Control", job.refresh ? "no-cache" : "max-age=3600").build());
 		synchronized (this)
 		{
@@ -438,13 +552,14 @@ public final class WikiClient
 					{
 						diagnostics.completed(StudioDiagnostics.Operation.WIKI_HTTP,
 								StudioDiagnostics.Outcome.SERVICE_FAILURE, started);
-						finish(job, null, "Wiki request failed. No automatic retry was made.", false);
+						finish(job, null, null, "Wiki request failed. No automatic retry was made.", false);
 					});
 				}
 
 				public void onResponse(Call c, Response response)
 				{
 					String text = null, error = null, retry = null;
+					java.util.List<String> titles = null;
 					boolean paused = false;
 					try (Response r = response)
 					{
@@ -470,18 +585,20 @@ public final class WikiClient
 							retry = r.header("Retry-After");
 							throw new IOException("Wiki API rejected this request. Requests paused; try later.");
 						}
-						validateResponse(job.url, text);
+						titles = validateResponse(job.url, text);
 					}
 					catch (IOException | RuntimeException ex)
 					{
 						error = ex.getMessage();
 						text = null;
+						titles = null;
 					}
 					finally
 					{
 						pending.remove(c);
 					}
 					final String result = text, failure = error, after = retry;
+					final java.util.List<String> offered = titles;
 					final boolean pause = paused;
 					onWorker(() ->
 					{
@@ -492,7 +609,7 @@ public final class WikiClient
 								started);
 						if (pause)
 							pause(after);
-						finish(job, result, failure, pause);
+						finish(job, result, offered, failure, pause);
 					});
 				}
 			});
@@ -520,19 +637,19 @@ public final class WikiClient
 				{
 				}
 			}
-		cooldown = System.currentTimeMillis() + Math.min(86400000, delay);
+		limits.pauseUntil(System.currentTimeMillis() + Math.min(86400000, delay));
 	}
 
-	private void finish(Job job, String text, String error, boolean paused)
+	private void finish(Job job, String text, java.util.List<String> titles, String error, boolean paused)
 	{
 		busy = false;
 		if (closed)
 			return;
-		jobs.remove(job.url);
+		jobs.remove(requestKey(job.url, job.refresh));
 		if (text != null)
 		{
 			long now = System.currentTimeMillis();
-			cache.put(job.url, new CacheEntry(text, now, now + job.ttl));
+			remember(job.url, new CacheEntry(text, now, now + job.ttl), titles);
 			trimCache();
 			persistCache();
 		}
@@ -555,9 +672,12 @@ public final class WikiClient
 		if (reply != null && text == null)
 			diagnostics.completed(StudioDiagnostics.Operation.WIKI_CACHE_FALLBACK, StudioDiagnostics.Outcome.SUCCESS,
 					0);
-		for (BiConsumer<Reply, String> callback : job.callbacks)
-			if (!closed)
-				callback.accept(reply, reply == null ? error : null);
+		for (int i = 0; i < job.callbacks.size(); i++)
+		{
+			Ticket ticket = job.tickets.get(i);
+			if (!closed && (ticket == null || !ticket.cancelled))
+				job.callbacks.get(i).accept(reply, reply == null ? error : null);
+		}
 	}
 
 	static java.util.List<String> searchTitles(String text, com.google.gson.Gson gson)
@@ -601,6 +721,7 @@ public final class WikiClient
 		public final String title, text;
 		public final long fetchedAt;
 		public final boolean cached, stale;
+		final String warning;
 		public Page(String title, String text)
 		{
 			this(title, text, 0, false, false);
@@ -608,11 +729,22 @@ public final class WikiClient
 
 		public Page(String title, String text, long fetchedAt, boolean cached, boolean stale)
 		{
+			this(title, text, fetchedAt, cached, stale, "");
+		}
+
+		private Page(String title, String text, long fetchedAt, boolean cached, boolean stale, String warning)
+		{
 			this.title = title;
 			this.text = text;
 			this.fetchedAt = fetchedAt;
 			this.cached = cached;
 			this.stale = stale;
+			this.warning = warning;
+		}
+
+		Page withWarning(String warning)
+		{
+			return new Page(title, text, fetchedAt, cached, stale, warning);
 		}
 
 		public String url()
@@ -630,10 +762,15 @@ public final class WikiClient
 		fetchPage(url, preferStrategies, false, callback);
 	}
 
-	public void fetchPage(String url, boolean preferStrategies, boolean refresh, BiConsumer<Page, String> callback)
+	/**
+	 * Opens a page. Running the returned action tells the client that the caller no longer needs the result: its
+	 * callback is not called and a queued, not yet sent, ordinary request nobody else waits for is dropped.
+	 */
+	public Runnable fetchPage(String url, boolean preferStrategies, boolean refresh, BiConsumer<Page, String> callback)
 	{
 		String requested = title(url);
-		requestPage(requested, refresh, (page, error) ->
+		Ticket ticket = new Ticket();
+		requestPage(requested, refresh, ticket, (page, error) ->
 		{
 			if (error != null)
 			{
@@ -643,24 +780,30 @@ public final class WikiClient
 			if (page == null && requested.toLowerCase(java.util.Locale.ROOT).endsWith("/strategies"))
 			{
 				String base = requested.substring(0, requested.length() - "/Strategies".length());
-				requestPage(base, refresh, (fallback, failure) ->
+				requestPage(base, refresh, ticket, (fallback, failure) ->
 				{
 					if (failure != null)
 						callback.accept(null, failure);
 					else if (fallback == null)
 						callback.accept(null, "Wiki page not found: " + requested);
 					else
-						preferredPage(fallback, preferStrategies, refresh, callback);
+						callback.accept(fallback, null);
 				});
 			}
 			else if (page == null)
 				callback.accept(null, "Wiki page not found: " + requested);
 			else
-				preferredPage(page, preferStrategies, refresh, callback);
+				preferredPage(page, preferStrategies, refresh, ticket, callback);
 		});
+		return () ->
+		{
+			ticket.cancelled = true;
+			onWorker(this::dropAbandoned);
+		};
 	}
 
-	private void preferredPage(Page page, boolean preferStrategies, boolean refresh, BiConsumer<Page, String> callback)
+	private void preferredPage(Page page, boolean preferStrategies, boolean refresh, Ticket ticket,
+			BiConsumer<Page, String> callback)
 	{
 		if (closed)
 			return;
@@ -669,8 +812,16 @@ public final class WikiClient
 			callback.accept(page, null);
 			return;
 		}
-		requestPage(page.title + "/Strategies", refresh,
-				(strategy, error) -> callback.accept(error == null ? strategy == null ? page : strategy : null, error));
+		requestPage(page.title + "/Strategies", refresh, ticket,
+				(strategy, error) ->
+				{
+					if (error != null && refresh)
+						callback.accept(null, "Strategies could not be refreshed. " + error);
+					else if (error != null)
+						callback.accept(page.withWarning("Strategies unavailable. Showing the main page."), null);
+					else
+						callback.accept(strategy == null ? page : strategy, null);
+				});
 	}
 
 	static Page pageResponse(String text, com.google.gson.Gson gson)
@@ -709,7 +860,7 @@ public final class WikiClient
 		return new Page(title, source);
 	}
 
-	private void requestPage(String title, boolean refresh, BiConsumer<Page, String> callback)
+	private void requestPage(String title, boolean refresh, Ticket ticket, BiConsumer<Page, String> callback)
 	{
 		if (closed)
 			return;
@@ -721,7 +872,7 @@ public final class WikiClient
 		String url = "https://oldschool.runescape.wiki/api.php?action=query&redirects=1&prop=revisions&rvprop=content&rvslots=main&format=json&formatversion=2&titles="
 				+ URLEncoder.encode(title, StandardCharsets.UTF_8);
 		url += "&maxlag=5&maxage=3600&smaxage=3600";
-		requestJson(url, 1_500_000, 7 * 24 * 60 * 60 * 1000L, refresh, (reply, error) ->
+		requestJson(url, 1_500_000, 7 * 24 * 60 * 60 * 1000L, refresh, ticket, (reply, error) ->
 		{
 			if (error != null)
 			{

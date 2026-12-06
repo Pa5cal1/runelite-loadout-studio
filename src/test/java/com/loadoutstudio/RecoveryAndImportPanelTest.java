@@ -58,6 +58,68 @@ public class RecoveryAndImportPanelTest
 	}
 
 	@Test
+	public void savingAnUnrelatedDraftKeepsTheRecoveryOnDisk() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() ->
+		{
+			Host host = new Host();
+			StudioPanel first = new StudioPanel(host, RuneLiteAPI.GSON);
+			first.newDraft(SetupCodec.blank("Previous draft"));
+			first.dispose();
+			String original = host.recovery.get(host.recoveryOwner());
+			assertNotNull(original);
+			StudioPanel second = new StudioPanel(host, RuneLiteAPI.GSON);
+			second.newDraft(SetupCodec.blank("Another draft"));
+			assertEquals(original, host.recovery.get(host.recoveryOwner()));
+			((JButton) find(second, "Save")).doClick();
+			assertEquals(original, host.recovery.get(host.recoveryOwner()));
+			((JButton) find(second, "restoreDraft")).doClick();
+			assertEquals("Previous draft", SetupCodec.name(host.selectedBankSetup));
+			second.dispose();
+		});
+	}
+
+	@Test
+	public void libraryRestoreNormalizesOlderOptionalFieldsBeforeOpening() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() ->
+		{
+			StudioPanel panel = new StudioPanel(new Host(), RuneLiteAPI.GSON);
+			SetupLibrary source = new SetupLibrary();
+			JsonObject portable = SetupCodec.blank("Older setup");
+			SetupCodec.setup(portable).remove("afi");
+			SetupCodec.setup(portable).add("qv", com.google.gson.JsonNull.INSTANCE);
+			source.setups.add(new SetupLibrary.Entry(portable));
+			SetupLibrary read = SetupLibrary.read(source.serialize(RuneLiteAPI.GSON), RuneLiteAPI.GSON);
+			assertTrue(SetupCodec.setup(read.setups.get(0).portable).get("afi").isJsonObject());
+			panel.open(read.setups.get(0));
+			panel.dispose();
+		});
+	}
+
+	@Test
+	public void largerLibrariesRoundTripBeyondThePreviousLimit()
+	{
+		SetupLibrary library = new SetupLibrary();
+		SetupLibrary.Section section = new SetupLibrary.Section("PvM");
+		library.sections.add(section);
+		for (int i = 0; i < SetupLibrary.MAX_SETUPS; i++)
+		{
+			JsonObject setup = SetupCodec.blank("Setup " + i);
+			for (int slot = 0; slot < 28; slot++)
+				SetupCodec.setup(setup).getAsJsonArray("inv").set(slot, SetupCodec.item(13441, 1));
+			SetupCodec.rebuildLayout(setup);
+			SetupLibrary.Entry entry = new SetupLibrary.Entry(setup);
+			entry.section = section.id;
+			library.setups.add(entry);
+		}
+		SetupLibrary restored = SetupLibrary.read(library.serialize(RuneLiteAPI.GSON), RuneLiteAPI.GSON);
+		assertEquals(1_000, restored.setups.size());
+		assertEquals("Setup 999", SetupCodec.name(restored.setups.get(999).portable));
+		assertEquals(section.id, restored.setups.get(999).section);
+	}
+
+	@Test
 	public void dirtyDraftSurvivesPanelRestartAndStaysInItsOwnProfile() throws Exception
 	{
 		SwingUtilities.invokeAndWait(() ->
@@ -96,6 +158,7 @@ public class RecoveryAndImportPanelTest
 			Host host = new Host();
 			StudioPanel panel = new StudioPanel(host, RuneLiteAPI.GSON);
 			assertEquals(0, host.imports);
+			((JButton) find(panel, "libraryTool:Import setup")).doClick();
 			((JButton) find(panel, "From installed plugins")).doClick();
 			assertEquals(1, host.imports);
 			JsonObject source = SetupCodec.blank("Source");

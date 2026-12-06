@@ -7,7 +7,7 @@ import java.util.*;
 /** Bounded session-only diagnostics. No free text, identifiers, files or network transport. */
 final class StudioDiagnostics
 {
-	static final String VERSION = "0.9.1-rc.18";
+	static final String VERSION = WikiClient.VERSION;
 	static final String ISSUE_URL = "https://github.com/Pa5cal1/runelite-loadout-studio/issues/new?template=bug_report.yml";
 	enum Operation
 	{

@@ -2,7 +2,6 @@
 package com.loadoutstudio;
 import java.awt.Dimension;
 import javax.swing.JTextArea;
-import javax.swing.text.DefaultCaret;
 final class GrowingNotesArea extends JTextArea
 {
 	GrowingNotesArea()
@@ -11,7 +10,6 @@ final class GrowingNotesArea extends JTextArea
 		setLineWrap(true);
 		setWrapStyleWord(true);
 		setSize(176, 200);
-		((DefaultCaret) getCaret()).setUpdatePolicy(DefaultCaret.NEVER_UPDATE);
 	}
 
 	@Override

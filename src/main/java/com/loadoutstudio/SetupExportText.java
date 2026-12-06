@@ -53,7 +53,7 @@ final class SetupExportText
 			throw new IllegalArgumentException("Unsupported Loadout Studio compressed format.");
 		try
 		{
-			byte[] bytes = Base64.getDecoder().decode(value.substring(PREFIX.length()));
+			byte[] bytes = Base64.getDecoder().decode(value.substring(PREFIX.length()).replaceAll("\\s+", ""));
 			ByteArrayOutputStream out = new ByteArrayOutputStream();
 			try (GZIPInputStream gzip = new GZIPInputStream(new ByteArrayInputStream(bytes)))
 			{

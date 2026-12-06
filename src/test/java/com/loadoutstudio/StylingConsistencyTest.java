@@ -63,7 +63,9 @@ public class StylingConsistencyTest
 			checkMenu(menu);
 			JButton title = (JButton) OwnedGearPanelTest.find(panel, "libraryOpen:" + saved.id);
 			checkMenu(title.getComponentPopupMenu());
-			assertEquals(2, title.getComponentPopupMenu().getComponentCount());
+			assertEquals(5, title.getComponentPopupMenu().getComponentCount());
+			assertEquals("Copy as Inventory Setups JSON",
+					((javax.swing.JMenuItem) title.getComponentPopupMenu().getComponent(0)).getText());
 			menu.setSize(menu.getPreferredSize());
 			menu.doLayout();
 			try

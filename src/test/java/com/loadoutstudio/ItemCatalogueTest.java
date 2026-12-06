@@ -1,12 +1,44 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 package com.loadoutstudio;
 
+import static net.runelite.api.gameval.ItemID.*;
 import static org.junit.Assert.*;
 
 import org.junit.Test;
 
 public class ItemCatalogueTest
 {
+	@Test
+	public void wikiAliasesPreserveTheRequestedVariant()
+	{
+		ItemCatalogue catalogue = new ItemCatalogue();
+		catalogue.add(ABYSSAL_DAGGER, "Abyssal dagger", false, -1, -1);
+		catalogue.add(ABYSSAL_DAGGER_P__, "Abyssal dagger", false, -1, -1);
+		catalogue.add(VIRTUS_TOP_ORNAMENT, "Echo virtus robe top", false, -1, -1);
+		catalogue.add(JEWL_RUNERUNNING_BRACELET_5, "Abyssal bracelet", false, -1, -1);
+		catalogue.add(_4DOSEDIVINERANGE, "Divine ranging potion(4)", false, -1, -1);
+		assertEquals(ABYSSAL_DAGGER_P__, catalogue.firstExact("Abyssal dagger (p++)").id);
+		assertNull(catalogue.firstExact("Abyssal dagger (p+)"));
+		assertEquals(VIRTUS_TOP_ORNAMENT, catalogue.firstExact("Echo virtus top").id);
+		assertEquals(JEWL_RUNERUNNING_BRACELET_5, catalogue.search("Abyssal bracelet(5)").get(0).id);
+		assertEquals(_4DOSEDIVINERANGE, catalogue.firstExact("Divine ranging potion (4)").id);
+		assertEquals(VIRTUS_TOP, EquipmentVariants.combatBase(VIRTUS_TOP_ORNAMENT));
+	}
+
+	@Test
+	public void heraldryAndChargeLabelsMatchTheirExactVariants()
+	{
+		ItemCatalogue catalogue = new ItemCatalogue();
+		catalogue.add(POH_HELMET_ARRAV_ADAMANT, "Adamant heraldic helm", false, -1, -1);
+		catalogue.add(POH_HELMET_ASGARNIA_ADAMANT, "Adamant heraldic helm", false, -1, -1);
+		catalogue.add(POH_SHIELD_ZAMORAK_RUNE, "Rune kiteshield", false, -1, -1);
+		catalogue.add(_4DOSEDIVINERANGE, "Divine ranging potion(4)", false, -1, -1);
+		assertEquals(POH_HELMET_ASGARNIA_ADAMANT,
+				catalogue.firstExact("Adamant heraldic helm (Asgarnia)").id);
+		assertNull(catalogue.firstExact("Adamant heraldic helm (Dragon)"));
+		assertEquals(POH_SHIELD_ZAMORAK_RUNE, catalogue.search("Rune kiteshield (Zamorak)").get(0).id);
+		assertEquals(_4DOSEDIVINERANGE, catalogue.firstExact("Divine ranging potion (4 doses)").id);
+	}
 	@Test
 	public void notedAndPlaceholderCopiesDoNotMakeRealItemAmbiguous()
 	{

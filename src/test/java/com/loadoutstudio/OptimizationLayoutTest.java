@@ -68,12 +68,17 @@ public class OptimizationLayoutTest
 					((JButton) find(panel, "From installed plugins")).doClick();
 					JList<?> choices = (JList<?>) find(panel, "existingSetups");
 					assertEquals(2, choices.getModel().getSize());
+					assertFalse(((JButton) find(panel, "Open copy")).isEnabled());
+					choices.setSelectionInterval(0, 1);
+					assertTrue(((JButton) find(panel, "Save 2 copies")).isEnabled());
+					assertFalse(((JButton) find(panel, "Open copy")).isEnabled());
 					choices.setSelectedIndex(1);
+					assertTrue(((JButton) find(panel, "Open copy")).isEnabled());
 					assertTrue(((JTextArea) find(panel, "existingReview")).getText().contains("unknown"));
 					@SuppressWarnings("unchecked")
 					javax.swing.ListCellRenderer<Object> renderer = (javax.swing.ListCellRenderer<Object>) choices
 							.getCellRenderer();
-					JLabel label = (JLabel) renderer.getListCellRendererComponent((JList) choices,
+					javax.swing.JComponent label = (javax.swing.JComponent) renderer.getListCellRendererComponent((JList) choices,
 							choices.getModel().getElementAt(0), 0, false, false);
 					assertEquals(Boolean.TRUE, label.getClientProperty("html.disable"));
 					assertNull(label.getClientProperty(javax.swing.plaf.basic.BasicHTML.propertyKey));
@@ -92,15 +97,21 @@ public class OptimizationLayoutTest
 					assertEquals(Boolean.TRUE, tip.getClientProperty("html.disable"));
 					assertNull(tip.getClientProperty(javax.swing.plaf.basic.BasicHTML.propertyKey));
 					preview(panel, width + "-import");
-					assertTrue(find(panel, "Save copies").getWidth() >= 70);
+					assertTrue(find(panel, "Save 1 copy").getWidth() >= 70);
 					assertTrue(find(panel, "Open copy").getWidth() >= 70);
-					for (String action : new String[]{"Save copies", "Open copy"})
+					for (String action : new String[]{"Save 1 copy", "Open copy"})
 					{
 						JButton control = (JButton) find(panel, action);
 						assertTrue("Action label must fit: " + action,
 								control.getFontMetrics(control.getFont()).stringWidth(action) <= control.getWidth()
 										- control.getInsets().left - control.getInsets().right);
 					}
+					JTextField filter = (JTextField) find(panel, "existingSearch");
+					filter.setText("does not match either setup");
+					assertEquals(0, choices.getModel().getSize());
+					assertTrue(((JButton) find(panel, "Save 1 copy")).isEnabled());
+					filter.setText("");
+					assertEquals(1, choices.getSelectedIndex());
 					panel.dispose();
 				}
 			}

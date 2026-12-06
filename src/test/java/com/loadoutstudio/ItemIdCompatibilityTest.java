@@ -42,7 +42,7 @@ public class ItemIdCompatibilityTest
 			assertEquals(0, SetupCodec.id(SetupCodec.setup(host.selectedBankSetup).getAsJsonArray("inv").get(0)));
 			assertFalse(host.selectedBankSetup.getAsJsonArray("layout")
 					.contains(new JsonPrimitive(ItemID.BR_DRAGON_CLAWS)));
-			OwnedGearPanelTest.click(panel, "nav:Export");
+			OwnedGearPanelTest.click(panel, "setupExport");
 			OwnedGearPanelTest.click(panel, "Copy code");
 			assertNull(host.copied);
 			assertEquals(ItemID.BR_DRAGON_CLAWS, SetupCodec.id(SetupCodec.setup(source).getAsJsonArray("inv").get(0)));
@@ -242,7 +242,7 @@ public class ItemIdCompatibilityTest
 			SetupCodec.setup(source).getAsJsonArray("inv").set(0, SetupCodec.item(1000000001, 1));
 			SetupCodec.rebuildLayout(source);
 			panel.newDraft(source);
-			OwnedGearPanelTest.click(panel, "nav:Export");
+			OwnedGearPanelTest.click(panel, "setupExport");
 			OwnedGearPanelTest.click(panel, "Copy code");
 			assertNull(host.copied);
 			assertEquals("", ((JTextArea) OwnedGearPanelTest.find(panel, "exportCode")).getText());

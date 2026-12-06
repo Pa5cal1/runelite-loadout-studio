@@ -104,8 +104,10 @@ public class WikiPagePanelTest
 			assertNotNull(find(panel[0], "wikiPreset:Ranged (crossbow)"));
 			assertNotNull(find(panel[0], "wikiPreset:Ranged (blowpipe)"));
 			assertNotNull(find(panel[0], "wikiPreset:Melee"));
-			JTextField url = (JTextField) find(panel[0], "wikiPageUrl");
+			JTextField url = (JTextField) find(panel[0], "wikiSearch");
+			int requests = host.urls.size();
 			url.setText(WikiClient.articleUrl("Zulrah/Strategies"));
+			assertEquals(requests, host.urls.size());
 			url.postActionEvent();
 			url.setText(WikiClient.articleUrl("Vorkath/Strategies"));
 			url.postActionEvent();
@@ -200,7 +202,7 @@ public class WikiPagePanelTest
 			for (Component c : panel.getComponents())
 				if (c instanceof JTabbedPane)
 					((JTabbedPane) c).setSelectedIndex(2);
-			JTextField url = (JTextField) find(panel, "wikiPageUrl");
+			JTextField url = (JTextField) find(panel, "wikiSearch");
 			url.setText(WikiClient.articleUrl("Vorkath/Strategies"));
 			url.postActionEvent();
 			((JButton) find(panel, "wikiPreset:Max gear")).doClick();

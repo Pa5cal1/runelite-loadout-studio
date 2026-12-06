@@ -28,15 +28,17 @@ final class BankViewPlan
 		for (int position : occupied)
 			if (position >= 0)
 				used.add(position);
+		Map<Integer, Integer> firstSource = new HashMap<>();
+		for (int source = 0; source < ids.length; source++)
+			if (ids[source] > 0 && amounts[source] > 0)
+				firstSource.putIfAbsent(canonical.applyAsInt(ids[source]), source);
 		for (int pos = 0; pos < cells.length; pos++)
 			if (cells[pos] > 0 && !used.contains(pos))
-				for (int source = 0; source < ids.length; source++)
-					if (ids[source] > 0 && amounts[source] > 0
-							&& canonical.applyAsInt(ids[source]) == canonical.applyAsInt(cells[pos]))
-					{
-						result[pos] = source;
-						break;
-					}
+			{
+				Integer source = firstSource.get(canonical.applyAsInt(cells[pos]));
+				if (source != null)
+					result[pos] = source;
+			}
 		return result;
 	}
 
@@ -52,30 +54,32 @@ final class BankViewPlan
 
 	static int[] positions(int[] ids, int[] layout, IntUnaryOperator canonical)
 	{
+		return positions(ids, layout, canonical, null);
+	}
+
+	/** Stacks with stock claim layout cells before empty placeholders that map to the same cell. */
+	static int[] positions(int[] ids, int[] layout, IntUnaryOperator canonical, int[] amounts)
+	{
 		int[] result = new int[ids.length];
 		Arrays.fill(result, -1);
-		Set<Integer> occupied = new HashSet<>();
-		int next = layout.length;
+		Map<Integer, Deque<Integer>> slots = new HashMap<>();
+		for (int i = 0; i < layout.length; i++)
+			if (layout[i] > 0)
+				slots.computeIfAbsent(canonical.applyAsInt(layout[i]), id -> new ArrayDeque<>()).addLast(i);
+		int[] keys = new int[ids.length];
 		for (int source = 0; source < ids.length; source++)
-		{
-			if (ids[source] < 1)
-				continue;
-			int id = canonical.applyAsInt(ids[source]), pos = -1;
-			for (int i = 0; i < layout.length; i++)
-				if (layout[i] > 0 && canonical.applyAsInt(layout[i]) == id && !occupied.contains(i))
-				{
-					pos = i;
-					break;
-				}
-			if (pos < 0)
+			keys[source] = ids[source] < 1 ? 0 : canonical.applyAsInt(ids[source]);
+		int next = layout.length;
+		for (int pass = 0; pass < (amounts == null ? 1 : 2); pass++)
+			for (int source = 0; source < ids.length; source++)
 			{
-				while (occupied.contains(next))
-					next++;
-				pos = next++;
+				if (ids[source] < 1)
+					continue;
+				if (amounts != null && (pass == 0) != (source < amounts.length && amounts[source] > 0))
+					continue;
+				Deque<Integer> positions = slots.get(keys[source]);
+				result[source] = positions == null || positions.isEmpty() ? next++ : positions.removeFirst();
 			}
-			occupied.add(pos);
-			result[source] = pos;
-		}
 		return result;
 	}
 

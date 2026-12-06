@@ -11,6 +11,18 @@ import org.junit.Test;
 public class StoragePouchAndNotesTest
 {
 	@Test
+	public void potionTooltipStockUsesTotalDosesForEachVariant()
+	{
+		StudioPotionStorage storage = new StudioPotionStorage(null, null);
+		storage.install(java.util.List.of(new StudioPotionStorage.Potion(0,
+				new int[]{101, 102, 103, 104}, 23, 2)), 1);
+		assertEquals(java.util.Map.of(102, 11), storage.counts());
+		assertEquals(java.util.Map.of(101, 23, 102, 23, 103, 23, 104, 23), storage.storedDoses());
+		storage.clear();
+		assertTrue(storage.storedDoses().isEmpty());
+	}
+
+	@Test
 	public void potionStorageAliasesUseTheSelectedDoseWithoutMultiplyingStock()
 	{
 		StudioPotionStorage cache = new StudioPotionStorage(null, null);

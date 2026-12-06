@@ -51,6 +51,23 @@ public class ImportSchemaTest
 	}
 
 	@Test
+	public void completesExternalLayoutWithoutReplacingSavedEquipmentOrMovingExistingCells()
+	{
+		SetupCodec codec = new SetupCodec(RuneLiteAPI.GSON);
+		JsonObject setup = SetupCodec.blank("Fishing - Anglerfish");
+		SetupCodec.setup(setup).getAsJsonArray("eq").set(1, SetupCodec.item(13342, 1));
+		setup.add("layout", codec.parse("[-1,13280,-1]"));
+
+		JsonObject imported = codec.importText(setup.toString()).get(0);
+		assertEquals(13342, SetupCodec.id(SetupCodec.setup(imported).getAsJsonArray("eq").get(1)));
+		assertEquals(codec.parse("[-1,13342,-1]"), imported.get("layout"));
+		SetupCodec.validate(imported, true);
+
+		setup.addProperty("loadoutStudio", 1);
+		rejected(() -> codec.importText(setup.toString()));
+	}
+
+	@Test
 	public void optionalMissingFlagsAndValidFalseValuesRemainCompatible()
 	{
 		JsonObject p = SetupCodec.blank("Compatible");

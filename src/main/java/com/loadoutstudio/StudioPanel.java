@@ -1,6 +1,10 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 package com.loadoutstudio;
 
+import static com.loadoutstudio.StudioComponents.applyTheme;
+import static com.loadoutstudio.StudioComponents.plainNames;
+import static com.loadoutstudio.StudioComponents.themeMenu;
+
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -25,6 +29,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -40,6 +45,7 @@ import javax.swing.ImageIcon;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JOptionPane;
@@ -70,8 +76,41 @@ public final class StudioPanel extends PluginPanel
 			this.name = name;
 		}
 	}
+
+	static final class BankSection
+	{
+		final String name;
+		final List<QuickLink> setups;
+
+		BankSection(String name, List<QuickLink> setups)
+		{
+			this.name = name;
+			this.setups = List.copyOf(setups);
+		}
+	}
 	public interface Host
 	{
+		default void dpsResult(DpsOverlay.Result result)
+		{
+		}
+
+		default void dpsWornGear(Consumer<int[]> callback)
+		{
+			callback.accept(null);
+		}
+
+		default void dpsNpcs(String query, Consumer<List<DpsNpc>> callback)
+		{
+			callback.accept(List.of());
+		}
+
+		default void dpsGear(int[] ids, Consumer<DpsScenario.Gear> callback)
+		{
+			DpsScenario.Gear gear = new DpsScenario.Gear();
+			gear.error = "Equipment bonuses are unavailable.";
+			callback.accept(gear);
+		}
+
 		String scope();
 
 		default LoadoutStudioConfig settings()
@@ -85,7 +124,7 @@ public final class StudioPanel extends PluginPanel
 		{
 		}
 
-		default void quickLinks(List<QuickLink> links)
+		default void bankSections(List<BankSection> sections)
 		{
 		}
 
@@ -97,7 +136,7 @@ public final class StudioPanel extends PluginPanel
 		{
 		}
 
-		default void observeBank(Runnable observer)
+		default void observeBank(java.util.function.BiConsumer<Map<Integer, Integer>, Map<Integer, Integer>> observer)
 		{
 		}
 
@@ -151,6 +190,16 @@ public final class StudioPanel extends PluginPanel
 			fetchWikiPage(url, strategies, callback);
 		}
 
+		/** Same as fetchWikiPage; the returned action marks the result as no longer needed. */
+		default Runnable openWikiPage(String url, boolean strategies, boolean refresh,
+				BiConsumer<WikiClient.Page, String> callback)
+		{
+			fetchWikiPage(url, strategies, refresh, callback);
+			return () ->
+			{
+			};
+		}
+
 		default String wikiCacheWarning()
 		{
 			return "";
@@ -193,6 +242,10 @@ public final class StudioPanel extends PluginPanel
 		{
 		}
 
+		default void openItemWiki(String name)
+		{
+		}
+
 		default void updateBankFilter(JsonObject p, String scope, Consumer<String> status, Consumer<JsonArray> layout,
 				boolean explicit)
 		{
@@ -202,6 +255,11 @@ public final class StudioPanel extends PluginPanel
 		default void copyText(String value)
 		{
 			java.awt.Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(value), null);
+		}
+
+		default boolean guestLibrary()
+		{
+			return scope() == null;
 		}
 
 		String read(String scope);
@@ -282,13 +340,20 @@ public final class StudioPanel extends PluginPanel
 		public final boolean stackable;
 		public final int slot;
 		public final Icon icon;
+		public final boolean twoHanded;
 		public ItemInfo(int id, String name, boolean stackable, int slot, Icon icon)
+		{
+			this(id, name, stackable, slot, icon, false);
+		}
+
+		public ItemInfo(int id, String name, boolean stackable, int slot, Icon icon, boolean twoHanded)
 		{
 			this.id = id;
 			this.name = name == null ? "Item " + id : name;
 			this.stackable = stackable;
 			this.slot = slot;
 			this.icon = icon;
+			this.twoHanded = twoHanded;
 		}
 
 		@Override
@@ -297,16 +362,10 @@ public final class StudioPanel extends PluginPanel
 			return name + "  [" + id + "]";
 		}
 	}
-	private static final Color GOLD = StudioTheme.ACCENT;
-	private static final Color BG = StudioTheme.BACKGROUND;
-	private static final Color CONTROL = StudioTheme.CONTROL;
-	private static final Color OUTLINE = StudioTheme.BORDER;
-	private static final Color TEXT = StudioTheme.TEXT;
-	private static final Color MUTED = StudioTheme.MUTED;
-	private static final Color SLOT = StudioTheme.CONTROL;
-	private static final Color RED = StudioTheme.ERROR;
-	private static final Font BODY_FONT = StudioTheme.BODY;
-	private static final Font ACTION_FONT = StudioTheme.ACTION;
+	private static final Color GOLD = StudioTheme.ACCENT, BG = StudioTheme.BACKGROUND, CONTROL = StudioTheme.CONTROL,
+			OUTLINE = StudioTheme.BORDER, TEXT = StudioTheme.TEXT, MUTED = StudioTheme.MUTED,
+			SLOT = StudioTheme.CONTROL, RED = StudioTheme.ERROR;
+	private static final Font BODY_FONT = StudioTheme.BODY, ACTION_FONT = StudioTheme.ACTION;
 	private JTextField wikiQuery;
 	private final List<JButton> navigation = new ArrayList<>();
 	private final Host host;
@@ -319,6 +378,9 @@ public final class StudioPanel extends PluginPanel
 	private final JPanel builder = vertical();
 	private final JPanel builderTools = vertical();
 	private final Set<String> expandedPanels = new HashSet<>();
+	private final JButton dpsSummary = new JButton("DPS");
+	private final List<JLabel> dpsComparisonLabels = new ArrayList<>();
+	private final DpsPanel dpsPanel;
 	private final JTextField search = new JTextField(), setupName = new JTextField()
 	{
 		@Override
@@ -329,28 +391,30 @@ public final class StudioPanel extends PluginPanel
 			return StudioTheme.tooltip(tip);
 		}
 	};
-	private final JCheckBox favorites = new JCheckBox("Favorites");
-	private final JCheckBox archived = new JCheckBox("Archived");
-	private final JCheckBox favorite = new JCheckBox("Favorite");
-	private final JCheckBox ignoreAmmo = new JCheckBox("Ignore Ammo quantities");
+	private final JCheckBox favorites = new JCheckBox("Favorites"), archived = new JCheckBox("Archived"),
+			favorite = new JCheckBox("Favorite"), ignoreAmmo = new JCheckBox("Ignore Ammo quantities");
 	private final JComboBox<String> spellbook = new JComboBox<>(
-			new String[]{"Standard", "Ancient", "Lunar", "Arceuus", "None"});
-	private final JCheckBox filterBank = new JCheckBox("Filter Bank");
-	private final JCheckBox bottomToTop = new JCheckBox("Zigzag: bottom row first");
+			SetupCodec.SPELLBOOKS.toArray(new String[0]));
+	private final JCheckBox filterBank = new JCheckBox("Filter Bank"),
+			bottomToTop = new JCheckBox("Zigzag: bottom row first");
 	private final JComboBox<BankLayouts.Mode> bankLayout = new JComboBox<>(BankLayouts.Mode.values());
-	private final JTextArea bankStatus = new JTextArea(3, 18);
+	private final JTextArea bankStatus = new CompactStatusArea("Bank filter off.");
+	private final JButton returnToLoadout = button("Return to loadout", this::activateFromBankMenu);
 	private BankLayouts.Mode editorLayout = BankLayouts.Mode.PRESET;
 	private boolean editorBottom;
-	private final JComboBox<String> section = new JComboBox<>(), format = new JComboBox<>(
-			new String[]{"Inventory Setup JSON", "Bank Tag (RuneLite)", "Bank Tag Layouts", "Loadout Studio JSON"});
-	private final JTextArea notes = new GrowingNotesArea();
-	private final JTextArea code = new JTextArea(9, 18);
-	private final JTextArea status = new JTextArea(3, 18);
+	private final JComboBox<Choice<String>> section = new JComboBox<>();
+	private final JComboBox<String> format = new JComboBox<>(
+			new String[]{"Inventory Setup JSON", "Bank Tag (RuneLite)", "Bank Tag Layouts", "Loadout Studio JSON",
+				"Bank Tag (OSRS Mobile)"});
+	private static final int EXPORT_MOBILE = 4;
+	private final JTextArea notes = new GrowingNotesArea(), code = new JTextArea(9, 18), status = new JTextArea(3, 18);
 	private JButton exportCopy;
-	private JButton exportPreview;
-	private final JLabel scopeLabel = text("");
-	private final JLabel draftLabel = text("No setup open");
-	private final JLabel gearReadiness = new JLabel("Gear not checked")
+	private JButton exportReview;
+	private SetupCodec.MissingQuantity exportQuantityIssue;
+	private String exportSetupId;
+	private final JLabel exportTitle = text("");
+	private final JLabel scopeLabel = text(""), draftLabel = text("No setup open");
+	private final JLabel gearReadiness = new JLabel("Worn gear: not checked")
 	{
 		@Override
 		public javax.swing.JToolTip createToolTip()
@@ -358,17 +422,21 @@ public final class StudioPanel extends PluginPanel
 			return StudioTheme.tooltip(super.createToolTip());
 		}
 	};
-	private JsonObject liveActual;
-	private JsonObject alternativeUndo;
+	private JsonObject liveActual, alternativeUndo;
 	private final JPanel alternativeRows = vertical();
+	private Map<Integer, Integer> observedBank;
+	private Map<Integer, Integer> observedPotionDoses = Map.of();
+	private final Map<Integer, Long> observedBankFuzzy = new LinkedHashMap<>();
+	private final Map<Integer, Long> observedBankExact = new LinkedHashMap<>();
 	private JPanel alternativesContent;
+	private int alternativeGroups;
+	private static final String ALTERNATIVES = "My gear alternatives";
 	private String autoShownAlternativeSession;
 	private final javax.swing.Timer autoSaveTimer = new javax.swing.Timer(400, e -> autoSaveNow());
 	private long alternativeRequestVersion;
 	private Boolean appliedAutoExpand;
 	private LoadoutStudioConfig.LibraryOrder libraryOrder = LoadoutStudioConfig.LibraryOrder.ALPHABETICAL;
-	private String upgradeBefore;
-	private String upgradeAfter;
+	private String upgradeBefore, upgradeAfter;
 	private long alternativeUndoRevision;
 	private final Map<Integer, ItemInfo> itemCache = new HashMap<>();
 	private final JTextField catalogueQuery = new JTextField();
@@ -379,39 +447,34 @@ public final class StudioPanel extends PluginPanel
 	private final JLabel catalogueCount = text("Search English item names or IDs");
 	private String renderedSession;
 
-	private final Set<String> collapsed = new HashSet<>();
-	private final Set<String> differences = new HashSet<>();
-	private final List<String> sectionIds = new ArrayList<>();
+	private final Set<String> collapsed = new HashSet<>(), differences = new HashSet<>();
 	private SetupLibrary library = new SetupLibrary();
 	private JsonObject draft;
 	private String recoveryOwner;
 	private JsonObject recovery;
-	private final JPanel recoveryControls = vertical();
-	private final JPanel existingControls = vertical();
+	private boolean recoveryUnreadable;
+	private final JPanel recoveryControls = vertical(), existingControls = vertical(), comparisonPicker = vertical();
+	private final JPanel builderComparisonPicker = vertical();
 	private final JTextArea conversionNotice = info("", 3);
-	private final JCheckBox exportCompress = new JCheckBox("Compress");
-	private final JCheckBox exportPretty = new JCheckBox("Pretty Print");
+	private final JCheckBox exportCompress = new JCheckBox("Compress"), exportPretty = new JCheckBox("Pretty Print");
 	private final JTextArea exportOptionHint = new CompactStatusArea("");
+	private JPanel exportOptions;
 	private String editingId;
 	private String scope;
 	private String session = UUID.randomUUID().toString();
 	private String editorSection;
 	private boolean editorFavorite;
-	private boolean dirty;
-	private boolean rendering;
-	private boolean disposed;
-	private boolean storageError;
+	private boolean dirty, rendering, disposed, storageError;
 	private long draftRevision;
-	private Timer wikiSuggestTimer;
-	private Timer wikiPageTimer;
-	private long wikiSearchRevision;
-	private long wikiPageRevision;
-	private long wikiChoiceRevision;
+	private Timer wikiSuggestTimer, wikiPageTimer;
+	private long wikiSearchRevision, wikiPageRevision, wikiChoiceRevision;
+	private Runnable cancelWikiPage = () ->
+	{
+	};
 	private final JPanel wikiPresetRows = vertical();
 	private final JTextArea wikiPageStatus = new CompactStatusArea("Choose a Wiki page to see its setups.");
-	private final JTextArea libraryFeedback = new CompactStatusArea("");
-	private final JTextArea builderFeedback = new CompactStatusArea("");
-	private final JTextArea exportFeedback = new CompactStatusArea("");
+	private final JTextArea libraryFeedback = new CompactStatusArea(""), builderFeedback = new CompactStatusArea(""),
+			exportFeedback = new CompactStatusArea("");
 
 	public StudioPanel(Host host, Gson gson)
 	{
@@ -456,6 +519,12 @@ public final class StudioPanel extends PluginPanel
 		tabs.addTab("Builder", builderTab());
 		tabs.addTab("Wiki", scroll(wikiTab()));
 		tabs.addTab("Export", exportTab());
+		dpsPanel = new DpsPanel(host, this::updateDpsSummary);
+		dpsSummary.setName("builderDpsSummary");
+		dpsPanel.addGearPicker(this::selectDpsSource, this::suggestOwnedGear);
+		themeForm(dpsPanel);
+		tabs.addTab("DPS", scroll(dpsPanel));
+		dpsSummary.addActionListener(e -> tabs.setSelectedComponent(tabs.getComponentAt(4)));
 		add(tabs, BorderLayout.CENTER);
 		JPanel heading = vertical();
 		JLabel title = text("LOADOUT");
@@ -468,6 +537,23 @@ public final class StudioPanel extends PluginPanel
 		coffee.getAccessibleContext().setAccessibleName("Buy a coffee");
 		coffee.getAccessibleContext().setAccessibleDescription(COFFEE_URL);
 		coffee.setPreferredSize(new Dimension(94, 28));
+		JButton gitHub = button("", () -> attempt(host::openIssuePage));
+		gitHub.setName("studioGitHub");
+		java.net.URL githubIcon = StudioPanel.class.getResource("github.png");
+		if (githubIcon == null)
+			gitHub.setText("GH");
+		else
+		{
+			ImageIcon githubMark = new ImageIcon(githubIcon);
+			gitHub.setIcon(new ImageIcon(githubMark.getImage().getScaledInstance(15, 15, Image.SCALE_SMOOTH)));
+		}
+		gitHub.setMargin(new Insets(0, 0, 0, 0));
+		gitHub.setPreferredSize(new Dimension(28, 28));
+		gitHub.setToolTipText("Report an issue on GitHub");
+		gitHub.getAccessibleContext().setAccessibleName(gitHub.getToolTipText());
+		JPanel support = new JPanel(new BorderLayout(3, 0));
+		support.add(coffee, BorderLayout.CENTER);
+		support.add(gitHub, BorderLayout.EAST);
 		JPanel wordmark = new JPanel(new GridLayout(2, 1, 0, 0));
 		wordmark.setName("studioWordmark");
 		wordmark.add(title);
@@ -485,11 +571,13 @@ public final class StudioPanel extends PluginPanel
 		JPanel titleBar = new JPanel(new BorderLayout(4, 0));
 		titleBar.setBorder(BorderFactory.createEmptyBorder(1, 2, 8, 0));
 		titleBar.add(identity, BorderLayout.CENTER);
-		titleBar.add(coffee, BorderLayout.EAST);
+		titleBar.add(support, BorderLayout.EAST);
 		heading.add(titleBar);
-		JPanel menu = new JPanel(new GridLayout(2, 2, 4, 4));
+		JPanel menu = new JPanel(new GridLayout(0, 2, 4, 4));
 		for (int i = 0; i < tabs.getTabCount(); i++)
 		{
+			if (i == 3)
+				continue;
 			final int index = i;
 			JButton route = button(tabs.getTitleAt(i), () -> tabs.setSelectedIndex(index));
 			route.setName("nav:" + tabs.getTitleAt(i));
@@ -508,7 +596,7 @@ public final class StudioPanel extends PluginPanel
 				search.requestFocusInWindow();
 			if (tabs.getSelectedIndex() == 2 && wikiQuery != null)
 				wikiQuery.requestFocusInWindow();
-			if (tabs.getSelectedIndex() == 3 && draft != null)
+			if (tabs.getSelectedIndex() == 3)
 				refreshCode();
 		});
 		status.setName("studioStatus");
@@ -527,6 +615,8 @@ public final class StudioPanel extends PluginPanel
 		catalogueQuery.addActionListener(e -> refreshCatalogue());
 		catalogueList.setName("catalogueItems");
 		catalogueList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+		catalogueList.registerKeyboardAction(e -> addSelectedItem(), javax.swing.KeyStroke.getKeyStroke("ENTER"),
+				JComponent.WHEN_FOCUSED);
 		catalogueList.setVisibleRowCount(4);
 		catalogueList.addListSelectionListener(e ->
 		{
@@ -601,6 +691,8 @@ public final class StudioPanel extends PluginPanel
 				}
 			}
 		});
+		limitLength(setupName, 50);
+		limitLength(notes, 10_000);
 		watch(setupName, () ->
 		{
 			if (!rendering)
@@ -636,10 +728,10 @@ public final class StudioPanel extends PluginPanel
 				markDirty();
 			}
 		});
-		bankStatus.setEditable(false);
-		bankStatus.setLineWrap(true);
-		bankStatus.setWrapStyleWord(true);
-		host.observeBank(this::scheduleAlternatives);
+		bankStatus.setName("bankFilterStatus");
+		returnToLoadout.setName("returnToLoadout");
+		returnToLoadout.setVisible(false);
+		host.observeBank(this::acceptObservedBank);
 		host.observeGear(this::acceptLiveGear);
 		preferencesChanged();
 	}
@@ -650,6 +742,7 @@ public final class StudioPanel extends PluginPanel
 			autoSaveNow();
 		autoSaveTimer.stop();
 		disposed = true;
+		dpsPanel.dispose();
 		bankMenuToken = null;
 		host.observeBank(null);
 		host.observeGear(null);
@@ -666,18 +759,30 @@ public final class StudioPanel extends PluginPanel
 
 	public void bankMessage(String value)
 	{
-		if (!disposed)
-		{
-			bankStatus.setText(value == null ? "Bank filtering failed." : value);
-			boolean paused = value != null && value.startsWith("Another Bank filter");
-			if (paused || builderFeedback.getText().startsWith("Another Bank filter"))
-			{
-				builderFeedback.setText(paused ? value : "");
-				builderFeedback.setVisible(paused);
-				builderTools.revalidate();
-				builderTools.repaint();
-			}
-		}
+		if (disposed)
+			return;
+		String detail = value == null ? "Bank filtering failed." : value;
+		String message = detail;
+		if (detail.startsWith(StudioBankFilter.OTHER_FILTER))
+			message = StudioBankFilter.OTHER_FILTER;
+		else if (detail.startsWith(StudioBankFilter.SHOWING_ALL))
+			message = StudioBankFilter.SHOWING_ALL;
+		else if (detail.startsWith("Bank filtered:"))
+			message = "Bank filter active";
+		bankStatus.setText(message);
+		bankStatus.setVisible(!message.isEmpty());
+		bankStatus.setToolTipText(detail);
+		updateBankReturnVisibility();
+		builderTools.revalidate();
+		builderTools.repaint();
+	}
+
+	private void updateBankReturnVisibility()
+	{
+		String status = bankStatus.getText();
+		returnToLoadout.setVisible(filterBank.isSelected()
+				&& (status.equals(StudioBankFilter.OTHER_FILTER) || status.equals(StudioBankFilter.SHOWING_ALL)
+						|| status.equals(StudioBankFilter.PAUSED)));
 	}
 
 	private void syncBankFilter()
@@ -716,7 +821,7 @@ public final class StudioPanel extends PluginPanel
 	public void showBankFromMenu()
 	{
 		host.pauseBankFilter();
-		bankMessage("Showing your Bank. Return to loadout from Show worn items, or reopen the Bank.");
+		bankMessage(StudioBankFilter.SHOWING_ALL);
 	}
 
 	public void activateFromBankMenu()
@@ -725,9 +830,12 @@ public final class StudioPanel extends PluginPanel
 		{
 			if (draft == null)
 				throw new IllegalStateException("Open a setup in Builder first.");
-			filterBank.setSelected(true);
-			markDirty();
-			renderBuilder();
+			if (!filterBank.isSelected())
+			{
+				filterBank.setSelected(true);
+				markDirty();
+				renderBuilder();
+			}
 			syncBankFilter(true);
 		});
 	}
@@ -858,7 +966,7 @@ public final class StudioPanel extends PluginPanel
 		applyTheme(component);
 	}
 
-	private static JTextArea info(String value, int rows)
+	static JTextArea info(String value, int rows)
 	{
 		JTextArea area = new JTextArea(value, rows, 18);
 		area.setEditable(false);
@@ -886,9 +994,7 @@ public final class StudioPanel extends PluginPanel
 	{
 		JPanel p = vertical();
 		content.setVisible(expandedPanels.contains(title));
-		JButton toggle = button((content.isVisible() ? "- " : "+ ") + title, () ->
-		{
-		});
+		JButton toggle = button((content.isVisible() ? "- " : "+ ") + disclosureTitle(title));
 		toggle.setName("disclosure:" + title);
 		toggle.setHorizontalAlignment(JButton.LEFT);
 		toggle.putClientProperty("disclosure", true);
@@ -900,7 +1006,7 @@ public final class StudioPanel extends PluginPanel
 				expandedPanels.add(title);
 			else
 				expandedPanels.remove(title);
-			toggle.setText((open ? "- " : "+ ") + title);
+			toggle.setText((open ? "- " : "+ ") + disclosureTitle(title));
 			for (Container ancestor = p; ancestor != null; ancestor = ancestor.getParent())
 			{
 				ancestor.invalidate();
@@ -914,12 +1020,18 @@ public final class StudioPanel extends PluginPanel
 		return p;
 	}
 
+	private String disclosureTitle(String title)
+	{
+		return ALTERNATIVES.equals(title) && alternativeGroups > 1
+				? "Review alternatives (" + alternativeGroups + ")" : title;
+	}
+
 	private void updateNavigation()
 	{
 		for (int i = 0; i < navigation.size(); i++)
 		{
 			JButton b = navigation.get(i);
-			boolean active = i == tabs.getSelectedIndex();
+			boolean active = b.getText().equals(tabs.getTitleAt(tabs.getSelectedIndex()));
 			b.setForeground(active ? GOLD : TEXT);
 			b.setBackground(active ? StudioTheme.SELECTED : CONTROL);
 			b.setBorder(BorderFactory.createCompoundBorder(
@@ -928,214 +1040,14 @@ public final class StudioPanel extends PluginPanel
 		}
 	}
 
-	private static void themeMenu(javax.swing.JPopupMenu menu)
+	static JButton button(String label, Runnable action)
 	{
-		menu.setBackground(CONTROL);
-		menu.setBorder(BorderFactory.createLineBorder(OUTLINE));
-		for (Component child : menu.getComponents())
-		{
-			child.setFont(BODY_FONT);
-			child.setForeground(TEXT);
-			child.setBackground(CONTROL);
-			if (child instanceof javax.swing.JMenuItem)
-			{
-				javax.swing.JMenuItem item = (javax.swing.JMenuItem) child;
-				item.putClientProperty("html.disable", true);
-				item.setBorder(BorderFactory.createEmptyBorder(5, 8, 5, 8));
-			}
-			if (child instanceof javax.swing.JMenu)
-				themeMenu(((javax.swing.JMenu) child).getPopupMenu());
-		}
+		JButton button = button(label);
+		button.addActionListener(e -> action.run());
+		return button;
 	}
 
-	private static void applyTheme(Component component)
-	{
-		if (component instanceof JButton && "itemSlot".equals(component.getName()))
-			return;
-		component.setFont(BODY_FONT);
-		component.setForeground(TEXT);
-		component.setBackground(BG);
-		if ("exportCode".equals(component.getName()))
-		{
-			component.setFont(StudioTheme.CODE);
-			component.setBackground(CONTROL);
-		}
-		if (component instanceof javax.swing.AbstractButton)
-		{
-			javax.swing.AbstractButton b = (javax.swing.AbstractButton) component;
-			b.setBackground(CONTROL);
-			if (!(b instanceof JCheckBox))
-			{
-				b.setFont(ACTION_FONT);
-				b.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(OUTLINE),
-						BorderFactory.createEmptyBorder(5, 6, 5, 6)));
-				b.setFocusPainted(true);
-			}
-		}
-		if (component instanceof JButton && component.getName() != null && component.getName().startsWith("library"))
-		{
-			((JButton) component).setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(OUTLINE),
-					BorderFactory.createEmptyBorder(2, 3, 2, 3)));
-			if (component.getName().startsWith("libraryOpen:"))
-				component.setFont(BODY_FONT);
-		}
-		if (component instanceof JButton && "supportCoffee".equals(component.getName()))
-		{
-			component.setFont(StudioTheme.SMALL);
-			JButton coffee = (JButton) component;
-			coffee.setBorder(BorderFactory.createEmptyBorder(2, 3, 2, 3));
-			int labelWidth = coffee.getFontMetrics(coffee.getFont()).stringWidth(coffee.getText())
-					+ coffee.getInsets().left + coffee.getInsets().right + coffee.getIcon().getIconWidth()
-					+ coffee.getIconTextGap();
-			coffee.setPreferredSize(new Dimension(Math.max(94, labelWidth + 4), 28));
-		}
-		if (component instanceof JButton && ((JButton) component).getClientProperty("disclosure") != null)
-		{
-			JButton b = (JButton) component;
-			b.setBackground(StudioTheme.SURFACE);
-			b.setForeground(GOLD);
-			b.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, OUTLINE),
-					BorderFactory.createEmptyBorder(6, 5, 6, 5)));
-		}
-		if (component instanceof JButton && component.getName() != null
-				&& component.getName().startsWith("wikiPreset:"))
-		{
-			JButton b = (JButton) component;
-			b.setBackground(StudioTheme.SELECTED);
-			b.setForeground(GOLD);
-			b.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 3, 0, 0, GOLD),
-					BorderFactory.createEmptyBorder(7, 8, 7, 8)));
-		}
-		if (component instanceof JButton && component.getName() != null
-				&& component.getName().startsWith("setupToggle:"))
-		{
-			JButton b = (JButton) component;
-			boolean selected = Boolean.TRUE.equals(b.getClientProperty("selected"));
-			b.setBackground(selected ? StudioTheme.SELECTED : CONTROL);
-			b.setForeground(selected ? GOLD : TEXT);
-			b.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(OUTLINE),
-					BorderFactory.createEmptyBorder(3, 3, 3, 3)));
-		}
-		if (component instanceof JCheckBox)
-		{
-			JCheckBox b = (JCheckBox) component;
-			b.setIcon(StudioTheme.check(false));
-			b.setSelectedIcon(StudioTheme.check(true));
-			b.setDisabledIcon(StudioTheme.check(false));
-			b.setDisabledSelectedIcon(StudioTheme.check(true));
-			b.setBackground(BG);
-		}
-		if (component instanceof JTextField || component instanceof JComboBox || component instanceof JList)
-			component.setBackground(CONTROL);
-		if (component instanceof JTextField)
-			((JTextField) component).setBorder(BorderFactory.createCompoundBorder(
-					BorderFactory.createLineBorder(OUTLINE), BorderFactory.createEmptyBorder(4, 5, 4, 5)));
-		if (component instanceof JScrollPane)
-			((JScrollPane) component).setBorder(BorderFactory.createLineBorder(OUTLINE));
-		if (component instanceof JComboBox
-				&& !Boolean.TRUE.equals(((JComboBox<?>) component).getClientProperty("preserveRenderer")))
-			((JComboBox<?>) component).setRenderer(plainNames());
-		if (component instanceof JList)
-		{
-			((JList<?>) component).setCellRenderer(plainNames());
-			((JList<?>) component).setSelectionBackground(StudioTheme.SELECTED);
-			((JList<?>) component).setSelectionForeground(GOLD);
-		}
-		if (component instanceof JTextArea)
-		{
-			JTextArea a = (JTextArea) component;
-			a.setForeground(a.isEditable() ? TEXT : MUTED);
-			a.setBackground(a.isEditable() ? CONTROL : BG);
-		}
-		if ("exportCode".equals(component.getName()))
-			component.setBackground(CONTROL);
-		if (component instanceof JLabel && "sectionTitle".equals(component.getName()))
-		{
-			component.setForeground(GOLD);
-			component.setFont(ACTION_FONT);
-		}
-		if (component instanceof JLabel && "studioTitle".equals(component.getName()))
-		{
-			component.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 13));
-			component.setForeground(TEXT);
-		}
-		if (component instanceof JLabel && "studioMark".equals(component.getName()))
-			component.setForeground(GOLD);
-		if (component instanceof JLabel && "studioSubtitle".equals(component.getName()))
-		{
-			component.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 10));
-			component.setForeground(GOLD);
-		}
-		if (component instanceof JLabel && "loadoutSectionTitle".equals(component.getName()))
-		{
-			component.setFont(StudioTheme.SECTION);
-			component.setForeground(GOLD);
-		}
-		if (component instanceof JLabel && "gearReadiness".equals(component.getName()))
-		{
-			((JLabel) component).setOpaque(true);
-			component.setBackground(StudioTheme.SURFACE);
-			((JLabel) component).setBorder(BorderFactory.createEmptyBorder(5, 6, 5, 6));
-		}
-		if (component instanceof JButton && component.getName() != null
-				&& component.getName().startsWith("libraryGroup:"))
-		{
-			JButton b = (JButton) component;
-			b.setHorizontalAlignment(JButton.LEFT);
-			b.setBackground(BG);
-			b.setForeground(MUTED);
-			b.setFont(StudioTheme.SECTION);
-			b.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, OUTLINE),
-					BorderFactory.createEmptyBorder(8, 4, 6, 4)));
-		}
-		if (component instanceof JPanel && component.getName() != null && component.getName().startsWith("libraryRow:"))
-		{
-			component.setBackground(StudioTheme.SURFACE);
-			((JPanel) component).setBorder(BorderFactory.createCompoundBorder(
-					BorderFactory.createMatteBorder(0, 2, 0, 0, GOLD), BorderFactory.createEmptyBorder(2, 4, 2, 0)));
-		}
-		if (component instanceof JButton && component.getName() != null
-				&& component.getName().startsWith("libraryOpen:"))
-		{
-			((JButton) component).setBorder(BorderFactory.createEmptyBorder(2, 4, 2, 3));
-			component.setBackground(StudioTheme.SURFACE);
-		}
-		if (component instanceof JButton && ("Save".equals(((JButton) component).getText())
-				|| "Copy code".equals(((JButton) component).getText())))
-		{
-			component.setBackground(StudioTheme.SELECTED);
-			component.setForeground(GOLD);
-		}
-		if (component instanceof JTextArea && "studioStatus".equals(component.getName()))
-		{
-			component.setFont(StudioTheme.SMALL);
-			((JTextArea) component).setBorder(BorderFactory.createCompoundBorder(
-					BorderFactory.createMatteBorder(1, 0, 0, 0, OUTLINE), BorderFactory.createEmptyBorder(7, 2, 0, 2)));
-		}
-		if (component instanceof Container)
-			for (Component child : ((Container) component).getComponents())
-				applyTheme(child);
-	}
-
-	private static javax.swing.DefaultListCellRenderer plainNames()
-	{
-		return new javax.swing.DefaultListCellRenderer()
-		{
-			@Override
-			public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean selected,
-					boolean focus)
-			{
-				putClientProperty("html.disable", true);
-				Component rendered = super.getListCellRendererComponent(list, value, index, selected, focus);
-				rendered.setFont(BODY_FONT);
-				rendered.setBackground(selected ? StudioTheme.SELECTED : CONTROL);
-				rendered.setForeground(selected ? GOLD : TEXT);
-				return rendered;
-			}
-		};
-	}
-
-	private static JButton button(String label, Runnable action)
+	static JButton button(String label)
 	{
 		JButton button = new JButton(label);
 		button.putClientProperty("html.disable", true);
@@ -1146,11 +1058,10 @@ public final class StudioPanel extends PluginPanel
 				BorderFactory.createEmptyBorder(5, 6, 5, 6)));
 		button.setFocusPainted(true);
 		button.setMargin(new Insets(5, 6, 5, 6));
-		button.addActionListener(e -> action.run());
 		return button;
 	}
 
-	private static JPanel row(Component... children)
+	static JPanel row(Component... children)
 	{
 		JPanel p = new JPanel(new GridLayout(0, Math.max(1, Math.min(2, children.length)), 3, 3));
 		p.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -1160,7 +1071,7 @@ public final class StudioPanel extends PluginPanel
 		return p;
 	}
 
-	private static JScrollPane scroll(Component c)
+	static JScrollPane scroll(Component c)
 	{
 		JScrollPane pane = new JScrollPane(c);
 		pane.setMinimumSize(new Dimension(0, 0));
@@ -1170,7 +1081,35 @@ public final class StudioPanel extends PluginPanel
 		return pane;
 	}
 
-	private static void watch(JTextField field, Runnable action)
+	private static void limitLength(javax.swing.text.JTextComponent field, int max)
+	{
+		((javax.swing.text.AbstractDocument) field.getDocument()).setDocumentFilter(new javax.swing.text.DocumentFilter()
+		{
+			@Override
+			public void insertString(FilterBypass bypass, int offset, String text, javax.swing.text.AttributeSet attributes)
+					throws javax.swing.text.BadLocationException
+			{
+				replace(bypass, offset, 0, text, attributes);
+			}
+
+			@Override
+			public void replace(FilterBypass bypass, int offset, int length, String text,
+					javax.swing.text.AttributeSet attributes) throws javax.swing.text.BadLocationException
+			{
+				String value = text == null ? "" : text;
+				int room = Math.max(0, max - (bypass.getDocument().getLength() - length));
+				if (value.length() > room)
+				{
+					if (room > 0 && Character.isHighSurrogate(value.charAt(room - 1)))
+						room--;
+					value = value.substring(0, room);
+				}
+				bypass.replace(offset, length, value, attributes);
+			}
+		});
+	}
+
+	static void watch(JTextField field, Runnable action)
 	{
 		field.getDocument().addDocumentListener(new DocumentListener()
 		{
@@ -1253,8 +1192,17 @@ public final class StudioPanel extends PluginPanel
 		}
 	}
 
+	/** Saves pending edits under the current scope before {@code change} moves the host to another one. */
+	public void switchScope(Runnable change)
+	{
+		autoSaveNow();
+		change.run();
+		reloadScope();
+	}
+
 	public void reloadScope()
 	{
+		dpsPanel.clearScenario();
 		autoSaveTimer.stop();
 		alternativeTimer.stop();
 		alternativeRequestVersion++;
@@ -1266,6 +1214,10 @@ public final class StudioPanel extends PluginPanel
 		libraryOrder = host.settings().libraryOrder();
 		ignoreAmmo.setSelected(host.settings().ignoreAmmoQuantities());
 		liveActual = null;
+		observedBank = null;
+		observedPotionDoses = Map.of();
+		observedBankFuzzy.clear();
+		observedBankExact.clear();
 		alternativeUndo = null;
 		upgradeBefore = null;
 		upgradeAfter = null;
@@ -1276,24 +1228,30 @@ public final class StudioPanel extends PluginPanel
 		if (disposed)
 			return;
 		boolean recoveryFailed = false;
+		recoveryUnreadable = false;
 		if (wikiSuggestTimer != null)
 			wikiSuggestTimer.stop();
 		if (wikiPageTimer != null)
 			wikiPageTimer.stop();
 		wikiSearchRevision++;
 		wikiPageRevision++;
+		supersedeWikiPage();
 		wikiPresetRows.removeAll();
 		wikiPageStatus.setText("Choose a Wiki page to see its setups.");
 		scope = host.scope();
 		recoveryOwner = host.recoveryOwner();
 		recovery = null;
 		existingControls.removeAll();
+		closeComparisonPicker();
 		draft = null;
 		editingId = null;
 		dirty = false;
 		differences.clear();
 		session = UUID.randomUUID().toString();
-		code.setText("");
+		exportSetupId = null;
+		clearExportPreview();
+		exportFeedback.setVisible(false);
+		exportFeedback.setText("");
 		storageError = false;
 		try
 		{
@@ -1312,14 +1270,31 @@ public final class StudioPanel extends PluginPanel
 		catch (RuntimeException ex)
 		{
 			recoveryFailed = true;
+			recoveryUnreadable = true;
 			failure("Recovery data could not be read. It was not overwritten.");
 		}
 		renderRecovery();
-		scopeLabel.setText(scope == null ? "Local guest library" : "Character-specific library");
+		scopeLabel.setText(host.guestLibrary() ? "Local guest library" : "Character-specific library");
 		renderLibrary();
 		renderBuilder();
 		if (!storageError && !recoveryFailed)
 			message("Ready. Choose a saved setup, capture gear or search Wiki.");
+	}
+
+	private static Component named(Container root, String name)
+	{
+		for (Component child : root.getComponents())
+		{
+			if (name.equals(child.getName()))
+				return child;
+			if (child instanceof Container)
+			{
+				Component found = named((Container) child, name);
+				if (found != null)
+					return found;
+			}
+		}
+		return null;
 	}
 
 	private static String pageAge(WikiClient.Page page)
@@ -1334,12 +1309,16 @@ public final class StudioPanel extends PluginPanel
 
 	private void persistRecovery()
 	{
-		if (disposed || rendering || !dirty || draft == null)
+		if (disposed || rendering || !dirty || draft == null || recovery != null || recoveryUnreadable)
 			return;
 		try
 		{
 			host.saveRecovery(scope, recoveryOwner, DraftRecovery.encode(draft, editingId, editorSection,
 					editorFavorite, editorLayout, editorBottom, ignoreAmmo.isSelected(), gson));
+		}
+		catch (IllegalArgumentException ex)
+		{
+			message(failureMessage(ex));
 		}
 		catch (RuntimeException ex)
 		{
@@ -1349,6 +1328,8 @@ public final class StudioPanel extends PluginPanel
 
 	private void clearRecovery()
 	{
+		if (recoveryUnreadable)
+			return;
 		host.saveRecovery(scope, recoveryOwner, null);
 		recovery = null;
 		renderRecovery();
@@ -1357,16 +1338,34 @@ public final class StudioPanel extends PluginPanel
 	private void renderRecovery()
 	{
 		recoveryControls.removeAll();
+		if (recoveryUnreadable)
+		{
+			recoveryControls.add(info("Recovery data could not be read. It is protected; save other drafts manually.", 3));
+			recoveryControls.add(button("Discard unreadable recovery", () ->
+			{
+				String capturedScope = scope, owner = recoveryOwner;
+				if (JOptionPane.showConfirmDialog(this, "Discard the unreadable recovery data?",
+						"Discard recovery", JOptionPane.OK_CANCEL_OPTION) == JOptionPane.OK_OPTION
+						&& sameLibrary(capturedScope, owner) && recoveryUnreadable)
+				{
+					host.saveRecovery(scope, recoveryOwner, null);
+					recoveryUnreadable = false;
+					renderRecovery();
+				}
+			}));
+		}
 		if (recovery != null)
 		{
-			recoveryControls.add(info("An unsaved draft is available for this character/profile.", 2));
+			recoveryControls.add(info("An unsaved draft is available for this character/profile. " +
+					"Save other drafts manually until you restore or discard it.", 3));
 			JButton restore = button("Restore draft", this::restoreRecovery);
 			restore.setName("restoreDraft");
 			recoveryControls.add(row(restore, button("Discard recovery", () ->
 			{
-				if (JOptionPane.showConfirmDialog(this, "Discard this unsaved recovery? Saved setups stay intact.",
-						"Discard recovery", JOptionPane.OK_CANCEL_OPTION) == JOptionPane.OK_OPTION)
-					clearRecovery();
+				String capturedScope = scope, owner = recoveryOwner;
+				discardRecovery(capturedScope, owner, JOptionPane.showConfirmDialog(this,
+						"Discard this unsaved recovery? Saved setups stay intact.", "Discard recovery",
+						JOptionPane.OK_CANCEL_OPTION) == JOptionPane.OK_OPTION);
 			})));
 		}
 		themeForm(recoveryControls);
@@ -1374,12 +1373,20 @@ public final class StudioPanel extends PluginPanel
 		recoveryControls.repaint();
 	}
 
+	boolean discardRecovery(String capturedScope, String owner, boolean confirmed)
+	{
+		if (!confirmed || recovery == null || !sameLibrary(capturedScope, owner))
+			return false;
+		clearRecovery();
+		return true;
+	}
+
 	private void restoreRecovery()
 	{
 		if (recovery == null)
 			return;
 		JsonObject value = recovery.deepCopy();
-		if (!discard())
+		if (!autoSaveNow())
 			return;
 		host.cancelItemInput();
 		draft = value.getAsJsonObject("portable").deepCopy();
@@ -1393,6 +1400,7 @@ public final class StudioPanel extends PluginPanel
 		ignoreAmmo.setSelected(value.get("ignoreAmmo").getAsBoolean());
 		dirty = true;
 		session = UUID.randomUUID().toString();
+		discardAlternativeUndo();
 		differences.clear();
 		recovery = null;
 		renderRecovery();
@@ -1406,8 +1414,9 @@ public final class StudioPanel extends PluginPanel
 	private void showImportOptions()
 	{
 		existingControls.removeAll();
-		existingControls.add(button("Paste JSON / Bank Tag", this::importDialog));
 		existingControls.add(button("From installed plugins", this::showExisting));
+		existingControls.add(button("Paste JSON / Bank Tag", this::importDialog));
+		existingControls.add(button("From a file…", this::importFile));
 		themeForm(existingControls);
 		existingControls.revalidate();
 	}
@@ -1424,75 +1433,42 @@ public final class StudioPanel extends PluginPanel
 				return;
 			existingControls.removeAll();
 			existingControls.add(info("Copy from installed plugins. Originals stay unchanged.", 2));
-			JTextField query = new JTextField();
-			query.setName("existingSearch");
-			existingControls.add(query);
-			DefaultListModel<ExistingSetupReader.Entry> model = new DefaultListModel<>();
-			JList<ExistingSetupReader.Entry> choices = new JList<>(model)
+			if (!result.skipped.isEmpty())
 			{
-				@Override
-				public boolean getScrollableTracksViewportWidth()
-				{
-					return true;
-				}
-			};
-			choices.setName("existingSetups");
-			choices.setCellRenderer(plainNames());
-			choices.putClientProperty("html.disable", true);
-			choices.setVisibleRowCount(4);
-			choices.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
-			Runnable filter = () ->
-			{
-				model.clear();
-				String needle = query.getText().trim().toLowerCase(java.util.Locale.ROOT);
-				for (ExistingSetupReader.Entry entry : result.entries)
-					if (entry.toString().toLowerCase(java.util.Locale.ROOT).contains(needle))
-						model.addElement(entry);
-			};
-			watch(query, filter);
-			filter.run();
-			JScrollPane list = scroll(choices);
-			list.setPreferredSize(new Dimension(190, 96));
-			list.setMaximumSize(new Dimension(500, 100));
-			existingControls.add(list);
-			JTextArea review = info("Select setups to review or copy.", 6);
-			review.setName("existingReview");
-			existingControls.add(review);
-			choices.addListSelectionListener(e ->
-			{
-				ExistingSetupReader.Entry selected = choices.getSelectedValue();
-				review.setText(selected == null
-						? "Select setups to review or copy."
-						: ConversionReview.imported(selected.portable, selected.source));
-				review.setToolTipText(review.getText());
-			});
-			existingControls.add(row(button("Save copies", () -> attempt(() ->
-			{
-				List<ExistingSetupReader.Entry> selected = choices.getSelectedValuesList();
-				if (selected.isEmpty())
-					throw new IllegalArgumentException("Select one or more setups first.");
-				if (JOptionPane.showConfirmDialog(this, "Copy " + selected.size()
-						+ " selected setup(s) into Loadout Studio? Existing entries and other plugins are retained.",
-						"Copy setups", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION)
-					return;
-				int count = importCopies(selected);
-				message("Copied " + count + " setup(s); duplicate names were numbered.");
-			})), button("Open copy", () ->
-			{
-				ExistingSetupReader.Entry selected = choices.getSelectedValue();
-				if (selected != null)
-					newDraft(selected.portable);
-			})));
+				JTextArea skipped = info(String.join("\n\n", result.skipped), 6);
+				skipped.setName("skippedSetupDetails");
+				JScrollPane details = scroll(skipped);
+				details.setPreferredSize(new Dimension(176, 96));
+				details.setMaximumSize(new Dimension(500, 96));
+				existingControls.add(disclosure("Skipped setups (" + result.skipped.size() + ")", details));
+			}
+			SetupImportSelection.install(existingControls, result, () -> SetupLibrary.MAX_SETUPS - library.setups.size(),
+					() -> !storageError, entry ->
+					{
+						if (!disposed && Objects.equals(owner, recoveryOwner))
+							newDraft(entry.portable);
+					}, (selected, copied) -> attempt(() ->
+					{
+						if (selected.isEmpty() || disposed || !Objects.equals(owner, recoveryOwner))
+							return;
+						int count = importCopies(selected);
+						copied.run();
+						message("Copied " + count + " setup(s); duplicate names were numbered.");
+					}));
 			existingControls.add(button("Close import list", () ->
 			{
 				existingControls.removeAll();
 				existingControls.revalidate();
 			}));
-			if (result.entries.isEmpty())
-				review.setText(
-						"No compatible setups found in this RuneLite profile. Portable JSON/Bank Tag import remains available.");
 			if (!result.warnings.isEmpty())
-				existingControls.add(info(String.join("\n", result.warnings), 3));
+			{
+				Map<String, Integer> warningCounts = new LinkedHashMap<>();
+				for (String warning : result.warnings)
+					warningCounts.merge(warning, 1, Integer::sum);
+				List<String> warnings = new ArrayList<>();
+				warningCounts.forEach((warning, count) -> warnings.add(count > 1 ? count + " × " + warning : warning));
+				existingControls.add(info(String.join("\n", warnings), 3));
+			}
 			themeForm(existingControls);
 			existingControls.revalidate();
 			existingControls.repaint();
@@ -1512,6 +1488,8 @@ public final class StudioPanel extends PluginPanel
 	{
 		if (selected.size() > 100)
 			throw new IllegalArgumentException("Copy at most 100 setups at once.");
+		if (selected.size() > SetupLibrary.MAX_SETUPS - library.setups.size())
+			throw new IllegalArgumentException("The selected copies exceed the remaining Library spaces.");
 		int[] count = {0};
 		commit(next ->
 		{
@@ -1561,7 +1539,10 @@ public final class StudioPanel extends PluginPanel
 		toolbar.add(libraryTool("New setup", SidebarIcon.Kind.NEW,
 				() -> createLocalDraft(SetupCodec.blank("New loadout"))));
 		toolbar.add(libraryTool("Capture gear", SidebarIcon.Kind.CAPTURE, this::capture));
-		toolbar.add(libraryTool("Import setup", SidebarIcon.Kind.IMPORT, this::showImportOptions));
+		JButton importSetup = libraryTool("Import setup", SidebarIcon.Kind.IMPORT, this::showImportOptions);
+		importSetup.setText("Import…");
+		importSetup.setPreferredSize(new Dimension(83, 28));
+		toolbar.add(importSetup);
 		toolbar.add(libraryTool("Sections", SidebarIcon.Kind.SECTIONS, this::manageSections));
 		controls.add(toolbar);
 		libraryFeedback.setName("libraryFeedback");
@@ -1585,13 +1566,15 @@ public final class StudioPanel extends PluginPanel
 		favorites.addActionListener(e -> renderLibrary());
 		archived.addActionListener(e -> renderLibrary());
 		controls.add(recoveryControls);
-		controls.add(existingControls);
+		controls.add(comparisonPicker);
 
 		p.add(controls, BorderLayout.NORTH);
-		p.add(scroll(libraryRows), BorderLayout.CENTER);
+		JPanel libraryContent = vertical();
+		libraryContent.add(existingControls);
+		libraryContent.add(libraryRows);
+		p.add(scroll(libraryContent), BorderLayout.CENTER);
 		JPanel tools = vertical();
 		tools.add(button("Diagnostics / report problem", this::showDiagnostics));
-		tools.add(button("From installed plugins", this::showExisting));
 		tools.add(button("Copy library backup", this::backup));
 		tools.add(button("Share setups / section", this::shareSetups));
 		tools.add(button("Upgrade item in setups", this::upgradeItems));
@@ -1619,18 +1602,21 @@ public final class StudioPanel extends PluginPanel
 		return p;
 	}
 
+	private void sortLibraryEntries(List<SetupLibrary.Entry> entries)
+	{
+		if (libraryOrder == LoadoutStudioConfig.LibraryOrder.ALPHABETICAL)
+			entries.sort(Comparator.comparing(e -> SetupCodec.name(e.portable), String.CASE_INSENSITIVE_ORDER));
+		if (libraryOrder == LoadoutStudioConfig.LibraryOrder.RECENT)
+			entries.sort(Comparator.comparingLong((SetupLibrary.Entry e) -> e.lastOpened).reversed());
+		if (libraryOrder == LoadoutStudioConfig.LibraryOrder.FAVORITES)
+			entries.sort(Comparator.comparing((SetupLibrary.Entry e) -> !e.favorite)
+					.thenComparing(e -> SetupCodec.name(e.portable), String.CASE_INSENSITIVE_ORDER));
+	}
+
 	private void renderLibrary()
 	{
-		List<SetupLibrary.Entry> recent = new ArrayList<>();
-		for (SetupLibrary.Entry e : library.setups)
-			if (!e.archived && (e.favorite || e.lastOpened > 0))
-				recent.add(e);
-		recent.sort(Comparator.comparing((SetupLibrary.Entry e) -> !e.favorite)
-				.thenComparing(Comparator.comparingLong((SetupLibrary.Entry e) -> e.lastOpened).reversed()));
-		List<QuickLink> shortcuts = new ArrayList<>();
-		for (SetupLibrary.Entry e : recent.subList(0, Math.min(5, recent.size())))
-			shortcuts.add(new QuickLink(e.id, SetupCodec.name(e.portable)));
-		host.quickLinks(shortcuts);
+		host.bankSections(bankSections(library));
+		Component focused = focusOwnerIn(libraryRows);
 		libraryRows.removeAll();
 		String query = search.getText().trim().toLowerCase(java.util.Locale.ROOT);
 		int matching = 0;
@@ -1646,15 +1632,9 @@ public final class StudioPanel extends PluginPanel
 						&& (!favorites.isSelected() || entry.favorite)
 						&& LibraryTools.matches(entry, query, host::itemMatches))
 					records.add(entry);
-			if (libraryOrder.ordinal() == 0)
-				records.sort(Comparator.comparing(e -> SetupCodec.name(e.portable), String.CASE_INSENSITIVE_ORDER));
-			if (libraryOrder.ordinal() == 1)
-				records.sort(Comparator.comparingLong((SetupLibrary.Entry e) -> e.lastOpened).reversed());
-			if (libraryOrder.ordinal() == 2)
-				records.sort(Comparator.comparing((SetupLibrary.Entry e) -> !e.favorite)
-						.thenComparing(e -> SetupCodec.name(e.portable), String.CASE_INSENSITIVE_ORDER));
+			sortLibraryEntries(records);
 			matching += records.size();
-			if (records.isEmpty() && (!query.isEmpty() || favorites.isSelected()))
+			if (records.isEmpty() && (!query.isEmpty() || favorites.isSelected() || archived.isSelected()))
 				continue;
 			String groupId = group.id == null ? "" : group.id;
 			boolean filtering = !query.isEmpty() || favorites.isSelected();
@@ -1686,6 +1666,34 @@ public final class StudioPanel extends PluginPanel
 				installLibraryTarget(setupRow, group.id);
 				String rowOwner = recoveryOwner;
 				javax.swing.JPopupMenu ordering = new javax.swing.JPopupMenu();
+				javax.swing.JMenuItem copy = new javax.swing.JMenuItem("Copy as Inventory Setups JSON");
+				copy.addActionListener(e -> attempt(StudioDiagnostics.Operation.EXPORT_COPY, () ->
+				{
+					if (disposed || !Objects.equals(rowOwner, recoveryOwner)
+							|| Objects.equals(editingId, entry.id) && !autoSaveNow())
+						return;
+					SetupLibrary.Entry current = library.find(entry.id);
+					if (current != null)
+					{
+						JsonObject portable = current.portable.deepCopy();
+						SetupCodec.exportFavorite(portable, current.favorite);
+						applyExportAmmoOption(portable, host.settings().ignoreAmmoQuantities());
+						validateExportItems(portable);
+						host.copyText(codec.inventory(portable, exportPretty.isSelected()));
+						message("Copied Inventory Setup JSON. " + ConversionReview.inventory(portable));
+					}
+				}));
+				ordering.add(copy);
+				javax.swing.JMenuItem export = new javax.swing.JMenuItem("Export…");
+				export.addActionListener(e ->
+				{
+					if (!disposed && Objects.equals(rowOwner, recoveryOwner))
+						openExport(entry.id);
+				});
+				ordering.add(export);
+				javax.swing.JMenuItem compare = new javax.swing.JMenuItem("Compare setups…");
+				compare.addActionListener(e -> compareSavedSetups(entry.id, rowOwner));
+				ordering.add(compare);
 				for (int direction : new int[]{-1, 1})
 				{
 					javax.swing.JMenuItem move = new javax.swing.JMenuItem(direction < 0 ? "Move up" : "Move down");
@@ -1697,14 +1705,27 @@ public final class StudioPanel extends PluginPanel
 					ordering.add(move);
 				}
 				themeMenu(ordering);
-				((JButton) setupRow.getComponent(0)).setComponentPopupMenu(ordering);
+				JButton setupButton = (JButton) setupRow.getComponent(0);
+				setupButton.setComponentPopupMenu(ordering);
+				setupButton.getInputMap(JComponent.WHEN_FOCUSED).put(
+						javax.swing.KeyStroke.getKeyStroke("shift F10"), "setupActions");
+				setupButton.getActionMap().put("setupActions", new javax.swing.AbstractAction()
+				{
+					@Override
+					public void actionPerformed(java.awt.event.ActionEvent event)
+					{
+						showSidebarPopup(ordering, setupButton);
+					}
+				});
 				libraryRows.add(setupRow);
 			}
 		}
 		if (matching == 0)
 		{
 			boolean filtered = !query.isEmpty() || favorites.isSelected() || archived.isSelected();
-			if (filtered)
+			if (storageError)
+				libraryRows.add(info("Your saved library could not be read. Import a library backup to restore it.", 3));
+			else if (filtered)
 			{
 				libraryRows.add(info(!query.isEmpty() || favorites.isSelected()
 						? "No setups match these filters."
@@ -1717,16 +1738,101 @@ public final class StudioPanel extends PluginPanel
 					renderLibrary();
 				}));
 			}
-			else
+			else if (library.setups.isEmpty())
 				libraryRows.add(card("Start a loadout", info(
 						"Choose a Wiki setup, capture gear or start blank. Review items, Save, then open your Bank.",
 						4), button("Find Wiki content", () -> tabs.setSelectedIndex(2)),
 						button("Capture gear", this::capture),
 						button("New setup", () -> createLocalDraft(SetupCodec.blank("New loadout")))));
+			else
+			{
+				libraryRows.add(info("All saved setups are archived.", 2));
+				libraryRows.add(button("Show archived", () ->
+				{
+					archived.setSelected(true);
+					renderLibrary();
+				}));
+			}
 		}
 		themeForm(libraryRows);
 		libraryRows.revalidate();
 		libraryRows.repaint();
+		restoreFocus(focused, libraryRows);
+	}
+
+	private static Component focusOwnerIn(Container... roots)
+	{
+		Component owner = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+		if (owner != null)
+			for (Container root : roots)
+				if (SwingUtilities.isDescendingFrom(owner, root))
+					return owner;
+		return null;
+	}
+
+	private static void restoreFocus(Component focused, Container... roots)
+	{
+		if (focused == null || focused.isFocusOwner())
+			return;
+		for (Container root : roots)
+			if (SwingUtilities.isDescendingFrom(focused, root))
+			{
+				focused.requestFocusInWindow();
+				return;
+			}
+		if (focused.getName() == null)
+			return;
+		for (Container root : roots)
+		{
+			Component target = sameControl(root, focused);
+			if (target != null)
+			{
+				target.requestFocusInWindow();
+				return;
+			}
+		}
+	}
+
+	/** Finds the rebuilt control with the same name and, for item slots, the same container and index. */
+	private static Component sameControl(Container root, Component focused)
+	{
+		for (Component child : root.getComponents())
+		{
+			if (focused.getName().equals(child.getName()) && sameSlot(child, focused))
+				return child;
+			if (child instanceof Container)
+			{
+				Component found = sameControl((Container) child, focused);
+				if (found != null)
+					return found;
+			}
+		}
+		return null;
+	}
+
+	private static boolean sameSlot(Component a, Component b)
+	{
+		if (!(a instanceof javax.swing.JComponent) || !(b instanceof javax.swing.JComponent))
+			return true;
+		javax.swing.JComponent first = (javax.swing.JComponent) a, second = (javax.swing.JComponent) b;
+		return Objects.equals(first.getClientProperty("slotContainer"), second.getClientProperty("slotContainer"))
+				&& Objects.equals(first.getClientProperty("slotIndex"), second.getClientProperty("slotIndex"));
+	}
+
+	static List<BankSection> bankSections(SetupLibrary library)
+	{
+		Map<String, List<QuickLink>> links = new LinkedHashMap<>();
+		for (SetupLibrary.Entry entry : library.setups)
+			if (!entry.archived)
+				links.computeIfAbsent(entry.section, id -> new ArrayList<>())
+						.add(new QuickLink(entry.id, SetupCodec.name(entry.portable)));
+		List<BankSection> sections = new ArrayList<>();
+		for (SetupLibrary.Section section : library.sections)
+			if (links.containsKey(section.id))
+				sections.add(new BankSection(section.name, links.get(section.id)));
+		if (links.containsKey(null))
+			sections.add(new BankSection("Unfiled", links.get(null)));
+		return sections;
 	}
 
 	private void confirmDeleteArchived(String id)
@@ -1763,16 +1869,18 @@ public final class StudioPanel extends PluginPanel
 			draft = null;
 			editingId = null;
 			dirty = false;
+			discardAlternativeUndo();
 			differences.clear();
 			setupName.setText("");
 			notes.setText("");
 			code.setText("");
-			clearRecovery();
+			if (recovery == null || id.equals(DraftRecovery.optional(recovery, "editingId")))
+				clearRecovery();
 			host.clearBankFilter();
 			renderBuilder();
 			tabs.setSelectedIndex(0);
 		}
-		else if (draft == null && recovery != null && id.equals(DraftRecovery.optional(recovery, "editingId")))
+		else if (recovery != null && id.equals(DraftRecovery.optional(recovery, "editingId")))
 			clearRecovery();
 		message("Archived setup permanently deleted.");
 		return true;
@@ -1789,14 +1897,14 @@ public final class StudioPanel extends PluginPanel
 		return !dirty;
 	}
 
-	private boolean discard()
-	{
-		return autoSaveNow();
-	}
-
 	void open(SetupLibrary.Entry entry)
 	{
-		if (!discard())
+		open(entry, false);
+	}
+
+	private void open(SetupLibrary.Entry entry, boolean fromBank)
+	{
+		if (!autoSaveNow())
 			return;
 		final SetupLibrary.Entry source = library.find(entry.id) == null ? entry : library.find(entry.id);
 		host.cancelItemInput();
@@ -1811,7 +1919,7 @@ public final class StudioPanel extends PluginPanel
 		differences.clear();
 		session = UUID.randomUUID().toString();
 		renderBuilder();
-		syncBankFilter();
+		syncBankFilter(fromBank);
 		tabs.setSelectedIndex(1);
 		String compactNotes = WikiParser.compactGeneratedNotes(notes.getText());
 		if (!compactNotes.equals(notes.getText()))
@@ -1839,6 +1947,13 @@ public final class StudioPanel extends PluginPanel
 		{
 			editorFavorite = selected;
 			favorite.setSelected(selected);
+			Component toggle = named(builderTools, "setupToggle:favorite");
+			if (toggle instanceof JButton)
+			{
+				((JButton) toggle).putClientProperty("selected", selected);
+				themeForm(toggle);
+				toggle.repaint();
+			}
 			if (dirty)
 				persistRecovery();
 		}
@@ -1855,7 +1970,7 @@ public final class StudioPanel extends PluginPanel
 	{
 		SetupLibrary.Entry entry = library.find(id);
 		if (entry != null && !entry.archived)
-			open(entry);
+			open(entry, true);
 	}
 
 	void toggleBankFilter()
@@ -1896,7 +2011,6 @@ public final class StudioPanel extends PluginPanel
 		diagnostics.enabled(settings.localDiagnostics());
 		libraryOrder = settings.libraryOrder();
 		ignoreAmmo.setSelected(settings.ignoreAmmoQuantities());
-		code.setText("");
 		alternativeTimer.stop();
 		alternativeRequestVersion++;
 		if (Boolean.TRUE.equals(appliedAutoExpand) && !settings.autoShowAlternatives())
@@ -1910,6 +2024,7 @@ public final class StudioPanel extends PluginPanel
 		renderBuilder();
 		notes.getCaret().setDot(Math.min(mark, notes.getDocument().getLength()));
 		notes.getCaret().moveDot(Math.min(dot, notes.getDocument().getLength()));
+		updateExportPreview();
 		if (alternativeUndo == null && settings.autoAlternatives())
 			scheduleAlternatives();
 		revalidate();
@@ -1919,13 +2034,14 @@ public final class StudioPanel extends PluginPanel
 	private void newDraft(JsonObject p, boolean defaultsResolved)
 	{
 		SetupCodec.validate(p, false);
-		if (!discard())
+		if (!autoSaveNow())
 			return;
 		host.cancelItemInput();
 		alternativeRows.removeAll();
 		alternativeUndo = null;
 		ignoreAmmo.setSelected(host.settings().ignoreAmmoQuantities());
 		draft = p.deepCopy();
+		SetupCodec.defaultHighlight(draft, false);
 		editorLayout = BankLayouts.infer(draft);
 		editorBottom = BankLayouts.inferBottom(draft);
 		editingId = null;
@@ -1995,6 +2111,7 @@ public final class StudioPanel extends PluginPanel
 							item.addProperty("id", first.id);
 							item.addProperty("label", first.name);
 							itemCache.put(first.id, first);
+							WikiParser.resolvedQuantity(item, first.stackable);
 							resolved++;
 						}
 						else if (oldId > 0)
@@ -2021,7 +2138,7 @@ public final class StudioPanel extends PluginPanel
 
 	private void capture()
 	{
-		if (!discard())
+		if (!autoSaveNow())
 			return;
 		String capturedScope = scope, token = session, owner = recoveryOwner;
 		long revision = draftRevision;
@@ -2040,51 +2157,109 @@ public final class StudioPanel extends PluginPanel
 		}, this::failure);
 	}
 
+	private static final class Choice<T>
+	{
+		final T value;
+		final String label;
+
+		Choice(T value, String label)
+		{
+			this.value = value;
+			this.label = label;
+		}
+
+		@Override
+		public String toString()
+		{
+			return label;
+		}
+	}
+
 	private void manageSections()
 	{
-		String[] options = new String[library.sections.size() + 1];
-		options[0] = "+ New section";
+		String capturedScope = scope, owner = recoveryOwner;
+		List<Choice<SetupLibrary.Section>> options = new ArrayList<>();
+		options.add(new Choice<>(null, "+ New section"));
 		for (int i = 0; i < library.sections.size(); i++)
-			options[i + 1] = library.sections.get(i).name;
-		String choice = (String) JOptionPane.showInputDialog(this, "Choose a section", "Sections",
-				JOptionPane.PLAIN_MESSAGE, null, options, options[0]);
-		if (choice == null)
+		{
+			SetupLibrary.Section section = library.sections.get(i);
+			options.add(new Choice<>(section, (i + 1) + ". " + section.name));
+		}
+		@SuppressWarnings("unchecked")
+		Choice<SetupLibrary.Section> choice = (Choice<SetupLibrary.Section>) JOptionPane.showInputDialog(this,
+				"Choose a section", "Sections", JOptionPane.PLAIN_MESSAGE, null, options.toArray(), options.get(0));
+		if (choice == null || !sameLibrary(capturedScope, owner))
 			return;
-		if (choice.equals(options[0]))
+		if (choice.value == null)
 		{
 			String name = JOptionPane.showInputDialog(this, "Section name (1–60 characters)");
 			if (name != null)
-				attempt(() ->
-				{
-					commit(l -> l.sections.add(new SetupLibrary.Section(name.trim())));
-					renderBuilder();
-				});
+				attempt(() -> addSection(name, capturedScope, owner));
 		}
 		else
 		{
-			int index = java.util.Arrays.asList(options).indexOf(choice) - 1;
-			SetupLibrary.Section chosen = library.sections.get(index);
+			SetupLibrary.Section chosen = choice.value;
 			int action = JOptionPane.showOptionDialog(this, "Rename this section or move its setups to Unfiled.",
 					chosen.name, JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null,
 					new String[]{"Rename", "Remove section", "Cancel"}, "Rename");
+			if (!sameLibrary(capturedScope, owner))
+				return;
 			if (action == 0)
 			{
 				String name = JOptionPane.showInputDialog(this, "Section name", chosen.name);
 				if (name != null)
-					attempt(() ->
-					{
-						commit(l -> l.sections.stream().filter(s -> s.id.equals(chosen.id)).findFirst()
-								.get().name = name.trim());
-						renderBuilder();
-					});
+					attempt(() -> renameSection(chosen.id, name, capturedScope, owner));
 			}
-			else if (action == 1)
-				attempt(() ->
-				{
-					commit(l -> l.removeSection(chosen.id));
-					renderBuilder();
-				});
+			else if (action == 1 && library.sections.stream().anyMatch(s -> s.id.equals(chosen.id)))
+			{
+				Object[] answers = {"Cancel", "Remove section"};
+				int confirmed = JOptionPane.showOptionDialog(this, removeSectionPrompt(chosen.id), "Remove section",
+						JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, answers, answers[0]);
+				attempt(() -> removeSection(chosen.id, capturedScope, owner, confirmed == 1));
+			}
 		}
+	}
+
+	private boolean sameLibrary(String capturedScope, String owner)
+	{
+		return !disposed && Objects.equals(capturedScope, scope) && Objects.equals(owner, recoveryOwner)
+				&& Objects.equals(scope, host.scope()) && Objects.equals(recoveryOwner, host.recoveryOwner());
+	}
+
+	boolean addSection(String name, String capturedScope, String owner)
+	{
+		if (!sameLibrary(capturedScope, owner))
+			return false;
+		commit(l -> l.sections.add(new SetupLibrary.Section(name.trim())));
+		renderBuilder();
+		return true;
+	}
+
+	boolean renameSection(String id, String name, String capturedScope, String owner)
+	{
+		if (!sameLibrary(capturedScope, owner))
+			return false;
+		commit(l -> l.sections.stream().filter(s -> s.id.equals(id)).findFirst()
+				.orElseThrow(() -> new IllegalStateException("Section no longer exists.")).name = name.trim());
+		renderBuilder();
+		return true;
+	}
+
+	String removeSectionPrompt(String id)
+	{
+		SetupLibrary.Section chosen = library.sections.stream().filter(s -> s.id.equals(id)).findFirst().orElse(null);
+		long moved = library.setups.stream().filter(e -> id.equals(e.section)).count();
+		return "Remove section \"" + (chosen == null ? "" : chosen.name) + "\"?\n"
+				+ (moved == 1 ? "1 setup moves" : moved + " setups move") + " to Unfiled.";
+	}
+
+	boolean removeSection(String id, String capturedScope, String owner, boolean confirmed)
+	{
+		if (!confirmed || !sameLibrary(capturedScope, owner))
+			return false;
+		commit(l -> l.removeSection(id));
+		renderBuilder();
+		return true;
 	}
 
 	private void markDirty()
@@ -2095,8 +2270,8 @@ public final class StudioPanel extends PluginPanel
 		dirty = true;
 		draftLabel.setText("Saving changes...");
 		setupName.setToolTipText(setupName.getText() + " - Autosave pending (Ctrl+S to save now)");
-		code.setText("");
 		fieldsToDraft();
+		updateExportPreview();
 		persistRecovery();
 		autoSaveTimer.setRepeats(false);
 		autoSaveTimer.restart();
@@ -2119,6 +2294,7 @@ public final class StudioPanel extends PluginPanel
 		if (disposed)
 			return;
 		bankMenuToken = draft == null ? null : session;
+		dpsPanel.useSetup(draft, !Objects.equals(session, renderedSession));
 		javax.swing.JViewport viewport = builder.getParent() instanceof javax.swing.JViewport
 				? (javax.swing.JViewport) builder.getParent()
 				: null;
@@ -2126,14 +2302,19 @@ public final class StudioPanel extends PluginPanel
 				? viewport.getViewPosition()
 				: new java.awt.Point();
 		String renderToken = session;
+		if (!Objects.equals(session, renderedSession))
+		{
+			alternativeGroups = 0;
+			closeComparisonPicker();
+			bankMessage("");
+		}
 		renderedSession = session;
+		Component focused = focusOwnerIn(builderTools, builder);
 		rendering = true;
 		try
 		{
 			builder.removeAll();
 			builderTools.removeAll();
-			exportCopy.setEnabled(draft != null);
-			exportPreview.setEnabled(draft != null);
 			if (draft == null)
 			{
 				builder.add(card("Build a loadout",
@@ -2145,212 +2326,14 @@ public final class StudioPanel extends PluginPanel
 				builder.repaint();
 				return;
 			}
-			JsonObject s = SetupCodec.setup(draft);
-			setupName.setText(SetupCodec.name(draft));
-			setupName.setMaximumSize(new Dimension(500, 28));
-			spellbook.setSelectedIndex(s.has("sb") ? s.get("sb").getAsInt() : 4);
-			notes.setText(s.has("notes") && !s.get("notes").isJsonNull() ? s.get("notes").getAsString() : "");
-			notes.setLineWrap(true);
-			notes.setWrapStyleWord(true);
-			section.setRenderer(plainNames());
-			section.removeAllItems();
-			sectionIds.clear();
-			section.addItem("Unfiled");
-			sectionIds.add(null);
-			int selectedSection = 0;
-			for (SetupLibrary.Section group : library.sections)
-			{
-				section.addItem(group.name);
-				sectionIds.add(group.id);
-				if (Objects.equals(group.id, editorSection))
-					selectedSection = sectionIds.size() - 1;
-			}
-			section.setSelectedIndex(selectedSection);
-			favorite.setSelected(editorFavorite);
-			setupName.getAccessibleContext().setAccessibleName("Setup name");
-			setupName.setToolTipText("Setup name");
-			JPanel titleBar = new JPanel(new BorderLayout(4, 0));
-			titleBar.add(setupName, BorderLayout.CENTER);
-			titleBar.add(button("Save", () -> saveDraft(false)), BorderLayout.EAST);
-			builderTools.add(titleBar);
-			addResolutionGuide();
-			JPanel itemSearch = vertical();
-			itemSearch.add(catalogueQuery);
-			JScrollPane results = scroll(catalogueList);
-			results.setPreferredSize(new Dimension(176, 96));
-			results.setMaximumSize(new Dimension(500, 100));
-			itemSearch.add(results);
-			itemSearch.add(catalogueCount);
-			itemSearch.add(button("Add to Inventory", this::addSelectedItem));
-			builderTools.add(disclosure("Find items", itemSearch));
-
-			draftLabel.setText(dirty ? "Saving changes..." : "Saved setup");
-			setupName.setToolTipText(SetupCodec.name(draft) + " - " + draftLabel.getText());
-			filterBank.setSelected(s.has("fb") && s.get("fb").getAsBoolean());
-			bankLayout.setSelectedItem(editorLayout);
-			bottomToTop.setSelected(editorBottom);
-			bottomToTop.setEnabled(editorLayout == BankLayouts.Mode.ZIGZAG);
-			JPanel setupActions = new JPanel(new GridLayout(1, 5, 3, 0));
-			setupActions.setName("setupActions");
-			setupActions.add(setupToggle("filter", 0, "Enable bank filtering", filterBank.isSelected(),
-					() -> setBankFiltering(!filterBank.isSelected())));
-			setupActions.add(setupToggle("unordered", 1, "Only highlight items missing from Inventory; ignore order",
-					s.has("uh") && s.get("uh").getAsBoolean(), () ->
-					{
-						s.addProperty("uh", !s.has("uh") || !s.get("uh").getAsBoolean());
-						markDirty();
-						renderBuilder();
-					}));
-			setupActions.add(setupToggle("highlight", 2, "Enable highlighting", highlighting(), () ->
-			{
-				s.addProperty("hd", !highlighting());
-				markDirty();
-				renderBuilder();
-			}));
-			setupActions.add(setupToggle("color", 3, "Edit highlight color", true, () ->
-			{
-				Color color = javax.swing.JColorChooser.showDialog(this, "Highlight color", highlightColor());
-				if (color != null)
-				{
-					s.addProperty("hc", String.format("#FF%06X", color.getRGB() & 0xFFFFFF));
-					markDirty();
-					renderBuilder();
-				}
-			}));
-			setupActions.add(setupToggle("favorite", 4, "Favorite this setup", favorite.isSelected(), () ->
-			{
-				favorite.doClick();
-				renderBuilder();
-			}));
-			builderTools.add(setupActions);
-			if (host.settings().showAttackOption())
-				builderTools.add(text("Attack option: "
-						+ (s.has("ao") && !s.get("ao").isJsonNull() && !s.get("ao").getAsString().isEmpty()
-								? s.get("ao").getAsString()
-								: "not specified")));
-			JButton quickCompare = button("Compare", this::compareGear);
-			quickCompare.setName("quickCompareGear");
-			builderTools.add(quickCompare);
-			builderFeedback.setName("builderFeedback");
-			builderTools.add(builderFeedback);
-			gearReadiness.setName("gearReadiness");
-			builderTools.add(gearReadiness);
-			JPanel alternatives = vertical();
-			alternativesContent = alternatives;
-			if (!host.settings().autoAlternatives())
-				alternatives.add(button("Refresh alternatives", this::refreshAlternatives));
-			alternatives.add(alternativeRows);
-			builder.add(disclosure("My gear alternatives", alternatives));
-
-			JPanel inventory = itemGrid(7, 4);
-			inventory.setName("inventoryGrid");
-			for (int i = 0; i < 28; i++)
-				inventory.add(slot("inv", i));
-			builder.add(loadoutSection("Inventory", inventory));
-			JPanel runes = itemGrid(1, 4);
-			for (int i = 0; i < 4; i++)
-				runes.add(slot("rp", i));
-			builder.add(loadoutSection("Rune Pouch", runes));
-			if (s.has("bp") && s.get("bp").isJsonArray())
-			{
-				JPanel bolts = itemGrid(1, 4);
-				for (int i = 0; i < 4; i++)
-					bolts.add(slot("bp", i));
-				builder.add(loadoutSection("Bolt Pouch", bolts));
-			}
-
-			JPanel equipment = new JPanel(new GridBagLayout());
-			equipment.setName("equipmentGrid");
-			int[][] positions = {{0, 1, 0}, {1, 0, 1}, {2, 1, 1}, {13, 2, 1}, {3, 0, 2}, {4, 1, 2}, {5, 2, 2},
-					{7, 1, 3}, {9, 0, 4}, {10, 1, 4}, {12, 2, 4}};
-			for (int[] position : positions)
-			{
-				GridBagConstraints c = new GridBagConstraints();
-				c.gridx = position[1];
-				c.gridy = position[2];
-				c.insets = new Insets(0, 0, 0, 0);
-				equipment.add(slot("eq", position[0]), c);
-			}
-			equipment.setPreferredSize(new Dimension(132, 220));
-			builder.add(loadoutSection("Equipment", equipment));
-			spellbook.setBorder(highlighting() && differences.contains("spellbook")
-					? BorderFactory.createLineBorder(highlightColor(), 2)
-					: javax.swing.UIManager.getBorder("ComboBox.border"));
-			spellbook.setPreferredSize(new Dimension(132, 28));
-			builder.add(loadoutSection("Spellbook", spellbook));
-			JPanel quiver = itemGrid(1, 1);
-			quiver.add(slot("qv", 0));
-			builder.add(loadoutSection("Quiver", quiver));
-
-			int extraCount = Math.max(4, ((s.getAsJsonObject("afi").size() + 3) / 4) * 4);
-			JPanel extras = itemGrid(extraCount / 4, 4);
-			for (int i = 0; i < extraCount; i++)
-				extras.add(slot("afi", i));
-			builder.add(loadoutSection("Additional filtered items", extras));
-			notes.setName("loadoutNotes");
-			notes.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
-			builder.add(loadoutSection("Notes", notes));
-
-			JPanel loadoutOptions = vertical();
-			loadoutOptions.add(button("Max pouch runes (16k)", () ->
-			{
-				for (JsonElement e : s.getAsJsonArray("rp"))
-					if (!e.isJsonNull())
-						e.getAsJsonObject().addProperty("q", 16000);
-				markDirty();
-				renderBuilder();
-			}));
-			loadoutOptions.add(button("Add Bolt Pouch slots", () ->
-			{
-				if (!s.has("bp") || !s.get("bp").isJsonArray())
-					s.add("bp", SetupCodec.empty(4));
-				markDirty();
-				renderBuilder();
-			}));
-			loadoutOptions.add(button("Capture attack option", () ->
-			{
-				String token = session;
-				host.capture(actual ->
-				{
-					if (!disposed && token.equals(session))
-					{
-						JsonObject current = SetupCodec.setup(actual);
-						s.addProperty("ao", current.has("ao") ? current.get("ao").getAsString() : "");
-						markDirty();
-						renderBuilder();
-					}
-				}, this::failure);
-			}));
-			loadoutOptions.add(button("Ignore attack option", () ->
-			{
-				s.remove("ao");
-				markDirty();
-				renderBuilder();
-			}));
-			if (s.has("ao") && !s.get("ao").isJsonNull() && !s.get("ao").getAsString().isEmpty())
-				loadoutOptions.add(info("Attack option: " + s.get("ao").getAsString(), 1));
-			loadoutOptions.add(button("Add filtered item",
-					() -> editSlot("afi", SetupCodec.setup(draft).getAsJsonObject("afi").size())));
-			builder.add(disclosure("Loadout options", loadoutOptions));
-			JPanel bankOptions = vertical();
-			bankOptions.add(bankLayout);
-			bankOptions.add(bottomToTop);
-			bankStatus.setRows(2);
-			bankStatus.setMaximumSize(new Dimension(500, 54));
-			bankOptions.add(bankStatus);
-			builder.add(disclosure("Bank filtering and layout", bankOptions));
-			JPanel details = vertical();
-			details.add(text("Section"));
-			details.add(section);
-			JTextField newSection = new JTextField();
-			newSection.setName("builderNewSection");
-			newSection.setToolTipText("New section name (1–60 characters)");
-			details.add(newSection);
-			Runnable addSection = () -> attempt(() -> createBuilderSection(newSection.getText()));
-			newSection.addActionListener(e -> addSection.run());
-			details.add(button("+ Create section", addSection));
-			details.add(button("Save copy", () -> saveDraft(true)));
-			builder.add(disclosure("Setup details", details));
+			JsonObject setup = SetupCodec.setup(draft);
+			populateBuilderFields(setup);
+			renderBuilderTools(setup);
+			renderAlternativesPanel();
+			renderLoadoutSlots(setup);
+			renderLoadoutOptions(setup);
+			renderBankOptions();
+			renderSetupDetails();
 
 		}
 		finally
@@ -2363,6 +2346,7 @@ public final class StudioPanel extends PluginPanel
 			builderTools.repaint();
 			builder.revalidate();
 			builder.repaint();
+			restoreFocus(focused, builderTools, builder);
 			if (viewport != null)
 				SwingUtilities.invokeLater(() ->
 				{
@@ -2371,6 +2355,738 @@ public final class StudioPanel extends PluginPanel
 								Math.max(0, builder.getPreferredSize().height - viewport.getExtentSize().height))));
 				});
 		}
+	}
+
+	private static void setTextKeepingCaret(javax.swing.text.JTextComponent field, String value)
+	{
+		if (field.getText().equals(value))
+			return;
+		int dot = field.getCaret().getDot(), mark = field.getCaret().getMark();
+		field.setText(value);
+		int length = field.getDocument().getLength();
+		field.getCaret().setDot(Math.min(mark, length));
+		field.getCaret().moveDot(Math.min(dot, length));
+	}
+
+	private void populateBuilderFields(JsonObject setup)
+	{
+		setTextKeepingCaret(setupName, SetupCodec.name(draft));
+		setupName.setMaximumSize(new Dimension(500, 28));
+		spellbook.setSelectedIndex(setup.has("sb") ? setup.get("sb").getAsInt() : 4);
+		setTextKeepingCaret(notes,
+				setup.has("notes") && !setup.get("notes").isJsonNull() ? setup.get("notes").getAsString() : "");
+		notes.setLineWrap(true);
+		notes.setWrapStyleWord(true);
+		section.setRenderer(plainNames());
+		section.removeAllItems();
+		section.addItem(new Choice<>(null, "Unfiled"));
+		int selectedSection = 0;
+		for (SetupLibrary.Section group : library.sections)
+		{
+			section.addItem(new Choice<>(group.id, group.name));
+			if (Objects.equals(group.id, editorSection))
+				selectedSection = section.getItemCount() - 1;
+		}
+		section.setSelectedIndex(selectedSection);
+		favorite.setSelected(editorFavorite);
+	}
+
+	private void renderBuilderTools(JsonObject setup)
+	{
+		setupName.setName("setupName");
+		setupName.getAccessibleContext().setAccessibleName("Setup name");
+		setupName.setToolTipText("Setup name");
+		JPanel titleBar = new JPanel(new BorderLayout(4, 0));
+		titleBar.add(setupName, BorderLayout.CENTER);
+		titleBar.add(button("Save", () -> saveDraft(false)), BorderLayout.EAST);
+		builderTools.add(titleBar);
+		JPanel dpsRow = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 0, 0));
+		dpsRow.add(dpsSummary);
+		JButton export = button("Export…", () -> openExport(null));
+		export.setName("setupExport");
+		dpsRow.add(export);
+		builderTools.add(dpsRow);
+		addResolutionGuide();
+		JPanel itemSearch = vertical();
+		itemSearch.add(catalogueQuery);
+		JScrollPane results = scroll(catalogueList);
+		results.setPreferredSize(new Dimension(176, 96));
+		results.setMaximumSize(new Dimension(500, 100));
+		itemSearch.add(results);
+		itemSearch.add(catalogueCount);
+		itemSearch.add(button("Add to Inventory", this::addSelectedItem));
+		builderTools.add(disclosure("Find items", itemSearch));
+
+		draftLabel.setText(dirty ? "Saving changes..." : "Saved setup");
+		setupName.setToolTipText(SetupCodec.name(draft) + " - " + draftLabel.getText());
+		filterBank.setSelected(setup.has("fb") && setup.get("fb").getAsBoolean());
+		bankLayout.setSelectedItem(editorLayout);
+		bottomToTop.setSelected(editorBottom);
+		bottomToTop.setEnabled(editorLayout == BankLayouts.Mode.ZIGZAG);
+		JPanel setupActions = new JPanel(new GridLayout(1, 5, 3, 0));
+		setupActions.setName("setupActions");
+		setupActions.add(setupToggle("filter", 0, "Enable bank filtering", filterBank.isSelected(),
+				() -> setBankFiltering(!filterBank.isSelected())));
+		setupActions.add(setupToggle("unordered", 1, "Only highlight items missing from Inventory; ignore order",
+				setup.has("uh") && setup.get("uh").getAsBoolean(), () ->
+				{
+					setup.addProperty("uh", !setup.has("uh") || !setup.get("uh").getAsBoolean());
+					markDirty();
+					renderBuilder();
+				}));
+		setupActions.add(setupToggle("highlight", 2, "Enable highlighting", highlighting(), () ->
+		{
+			setup.addProperty("hd", !highlighting());
+			markDirty();
+			renderBuilder();
+		}));
+		setupActions.add(setupToggle("color", 3, "Edit highlight color", true, () ->
+		{
+			Color color = javax.swing.JColorChooser.showDialog(this, "Highlight color", highlightColor());
+			if (color != null)
+			{
+				setup.addProperty("hc", String.format("#FF%06X", color.getRGB() & 0xFFFFFF));
+				markDirty();
+				renderBuilder();
+			}
+		}));
+		setupActions.add(setupToggle("favorite", 4, "Favorite this setup", favorite.isSelected(), () ->
+		{
+			favorite.doClick();
+			renderBuilder();
+		}));
+		builderTools.add(setupActions);
+		builderTools.add(bankStatus);
+		builderTools.add(returnToLoadout);
+		updateBankReturnVisibility();
+		if (host.settings().showAttackOption())
+			builderTools.add(text("Attack option: "
+					+ (setup.has("ao") && !setup.get("ao").isJsonNull() && !setup.get("ao").getAsString().isEmpty()
+							? setup.get("ao").getAsString()
+							: "not specified")));
+		JButton quickCompare = button("Check worn gear", this::compareGear);
+		JButton compareSetups = button("Compare setups…", this::compareBuilderSetup);
+		compareSetups.setName("compareBuilderSetup");
+		quickCompare.setName("quickCompareGear");
+		builderTools.add(compareSetups);
+		builderTools.add(quickCompare);
+		builderTools.add(builderComparisonPicker);
+		builderFeedback.setName("builderFeedback");
+		builderTools.add(builderFeedback);
+		gearReadiness.setName("gearReadiness");
+		builderTools.add(gearReadiness);
+	}
+
+	void openNpcDps(DpsNpc npc, JsonObject gear, int[] levels, DpsAttackMode attackMode)
+	{
+		if (disposed)
+			return;
+		dpsPanel.openNpc(npc, gear, levels, attackMode);
+		tabs.setSelectedIndex(4);
+	}
+
+	void dpsMeasurementEnded()
+	{
+		if (!disposed)
+			dpsPanel.measurementEnded();
+	}
+
+	void dpsPreferencesChanged(boolean defaultMagicBoost)
+	{
+		if (!disposed)
+		{
+			if (defaultMagicBoost)
+				dpsPanel.defaultMagicBoostChanged();
+			else
+				dpsPanel.presetChanged();
+		}
+	}
+
+	private void updateDpsSummary(String value, String target)
+	{
+		dpsSummary.setText(dpsPanel.usesBuilder() ? value : "DPS");
+		dpsSummary.setToolTipText(dpsPanel.usesBuilder() ? target : "Open the DPS calculator");
+		for (JLabel label : dpsComparisonLabels)
+			label.setText("");
+	}
+
+	private void selectWornDpsGear()
+	{
+		String owner = recoveryOwner;
+		dpsPanel.selectWornGear(success -> host.capture(success, this::message), () ->
+				!disposed && Objects.equals(owner, recoveryOwner));
+	}
+
+	private void selectDpsSource(JButton anchor)
+	{
+		List<SetupLibrary.Entry> available = new ArrayList<>();
+		DefaultListModel<String> names = new DefaultListModel<>();
+		names.addElement("Worn equipment");
+		names.addElement("Current Builder setup");
+		for (SetupLibrary.Entry entry : library.setups)
+			if (!entry.archived)
+			{
+				available.add(entry);
+				names.addElement(SetupCodec.name(entry.portable));
+			}
+		String owner = recoveryOwner;
+		JList<String> choices = new JList<>(names);
+		choices.setName("dpsSavedSetups");
+		javax.swing.DefaultListCellRenderer renderer = new javax.swing.DefaultListCellRenderer();
+		renderer.putClientProperty("html.disable", true);
+		choices.setCellRenderer(renderer);
+		choices.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+		choices.setVisibleRowCount(Math.min(8, names.size()));
+		javax.swing.JPopupMenu popup = new javax.swing.JPopupMenu();
+		Runnable choose = () ->
+		{
+			if (choices.isSelectionEmpty() || disposed || !Objects.equals(owner, recoveryOwner))
+				return;
+			popup.setVisible(false);
+			int index = choices.getSelectedIndex();
+			if (index == 0)
+				selectWornDpsGear();
+			else if (index == 1)
+				dpsPanel.useBuilder(draft);
+			else
+			{
+				SetupLibrary.Entry entry = library.find(available.get(index - 2).id);
+				if (entry != null && !entry.archived)
+					dpsPanel.useSavedGear(entry.portable, SetupCodec.name(entry.portable));
+			}
+		};
+		choices.registerKeyboardAction(e -> choose.run(), javax.swing.KeyStroke.getKeyStroke("ENTER"),
+				JComponent.WHEN_FOCUSED);
+		choices.addMouseListener(new java.awt.event.MouseAdapter()
+		{
+			@Override
+			public void mouseClicked(MouseEvent e)
+			{
+				int index = choices.locationToIndex(e.getPoint());
+				if (SwingUtilities.isLeftMouseButton(e) && index >= 0
+						&& choices.getCellBounds(index, index).contains(e.getPoint()))
+				{
+					choices.setSelectedIndex(index);
+					choose.run();
+				}
+			}
+		});
+		JScrollPane results = scroll(choices);
+		Dimension size = results.getPreferredSize();
+		results.setPreferredSize(new Dimension(Math.min(200, Math.max(anchor.getWidth(), size.width)), size.height));
+		popup.add(results);
+		themeForm(results);
+		StudioComponents.themeMenu(popup);
+		showSidebarPopup(popup, anchor);
+		choices.requestFocusInWindow();
+	}
+
+	private void showSidebarPopup(javax.swing.JPopupMenu popup, JComponent anchor)
+	{
+		java.awt.Point origin = SwingUtilities.convertPoint(anchor, 0, 0, this);
+		Dimension size = popup.getPreferredSize();
+		int x = Math.max(0, Math.min(origin.x, getWidth() - size.width));
+		int y = origin.y + anchor.getHeight();
+		if (y + size.height > getHeight() && origin.y >= size.height)
+			y = origin.y - size.height;
+		popup.show(anchor, x - origin.x, y - origin.y);
+	}
+
+	private void compareSavedSetups(String id, String owner)
+	{
+		SetupLibrary.Entry first = library.find(id);
+		if (disposed || first == null || !Objects.equals(owner, recoveryOwner))
+			return;
+		openComparisonPicker(comparisonPicker, id, owner, first.portable, () ->
+		{
+			SetupLibrary.Entry current = library.find(id);
+			return current == null ? null : current.portable;
+		});
+	}
+
+	private void compareBuilderSetup()
+	{
+		if (draft == null)
+			return;
+		fieldsToDraft();
+		String token = session;
+		openComparisonPicker(builderComparisonPicker, editingId, recoveryOwner, draft, () ->
+		{
+			if (!token.equals(session) || draft == null)
+				return null;
+			fieldsToDraft();
+			return draft;
+		});
+	}
+
+	private void openComparisonPicker(JPanel picker, String excludedId, String owner, JsonObject first,
+			java.util.function.Supplier<JsonObject> currentSetup)
+	{
+		List<SetupLibrary.Entry> choices = new ArrayList<>();
+		for (SetupLibrary.Entry entry : library.setups)
+			if (!entry.archived && !entry.id.equals(excludedId))
+				choices.add(entry);
+		if (choices.isEmpty())
+		{
+			message("Save another setup before comparing.");
+			return;
+		}
+		JComboBox<Choice<String>> targets = new JComboBox<>();
+		for (SetupLibrary.Entry entry : choices)
+			targets.addItem(new Choice<>(entry.id, SetupCodec.name(entry.portable)));
+		targets.setName("comparisonTarget");
+		targets.setPrototypeDisplayValue(new Choice<>(null, "Choose a saved setup"));
+		targets.setMinimumSize(new Dimension(0, 28));
+		targets.setMaximumSize(new Dimension(Integer.MAX_VALUE, 28));
+		targets.setSelectedIndex(-1);
+		JPanel form = vertical();
+		form.setName("comparisonPicker");
+		form.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(OUTLINE),
+				BorderFactory.createEmptyBorder(6, 8, 6, 8)));
+		form.add(text("Compare saved setups"));
+		CompactStatusArea reference = new CompactStatusArea("From: " + SetupCodec.name(first));
+		reference.setToolTipText(reference.getText());
+		form.add(reference);
+		JLabel label = text("Compare with");
+		label.setLabelFor(targets);
+		form.add(label);
+		form.add(targets);
+		JButton confirm = button("Compare", () ->
+		{
+			int selectedIndex = targets.getSelectedIndex();
+			if (selectedIndex < 0 || disposed || !Objects.equals(owner, host.recoveryOwner()))
+				return;
+			JsonObject current = currentSetup.get();
+			SetupLibrary.Entry selected = library.find(choices.get(selectedIndex).id);
+			closeComparisonPicker();
+			if (current == null || selected == null || selected.archived)
+				message("That setup is no longer available. Choose another setup.");
+			else
+				showSavedComparison(current, selected.portable);
+		});
+		confirm.setName("runSetupComparison");
+		confirm.setEnabled(false);
+		targets.addActionListener(e ->
+		{
+			int selected = targets.getSelectedIndex();
+			confirm.setEnabled(selected >= 0);
+			targets.setToolTipText(selected >= 0 ? targets.getItemAt(selected).label : null);
+		});
+		JButton cancel = button("Cancel", () ->
+		{
+			closeComparisonPicker();
+			if (picker == builderComparisonPicker)
+				setupName.requestFocusInWindow();
+			else
+				search.requestFocusInWindow();
+		});
+		form.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(
+				javax.swing.KeyStroke.getKeyStroke("ESCAPE"), "cancelComparison");
+		form.getActionMap().put("cancelComparison", new javax.swing.AbstractAction()
+		{
+			@Override
+			public void actionPerformed(java.awt.event.ActionEvent event)
+			{
+				cancel.doClick();
+			}
+		});
+		form.add(row(confirm, cancel));
+		themeForm(form);
+		closeComparisonPicker();
+		picker.add(form);
+		picker.setVisible(true);
+		picker.revalidate();
+		picker.repaint();
+		targets.requestFocusInWindow();
+	}
+
+	private void closeComparisonPicker()
+	{
+		for (JPanel picker : new JPanel[]{comparisonPicker, builderComparisonPicker})
+		{
+			picker.removeAll();
+			picker.setVisible(false);
+			picker.revalidate();
+			picker.repaint();
+		}
+	}
+
+	void showSavedComparison(JsonObject first, JsonObject second)
+	{
+		tabs.setSelectedIndex(4);
+		dpsPanel.compareAfterCalculation(() -> updateSavedComparison(first, second));
+		JScrollPane view = (JScrollPane) tabs.getSelectedComponent();
+		view.getViewport().setViewPosition(new java.awt.Point());
+	}
+
+	private void updateSavedComparison(JsonObject first, JsonObject second)
+	{
+		long request = dpsPanel.comparisonVersion();
+		String setups = SetupCodec.name(first) + " → " + SetupCodec.name(second);
+		String changes = savedSetupChanges(first, second);
+		dpsPanel.showComparison(request, setups, "", "", changes);
+		java.util.function.Consumer<String> unavailable = reason ->
+				dpsPanel.showComparison(request, setups, reason, "", changes);
+		dpsPanel.evaluateRelatedGear(first, before ->
+				dpsPanel.evaluateRelatedGear(second, after -> dpsPanel.showComparison(request, setups,
+						dpsPanel.comparisonScope(), String.format(java.util.Locale.ROOT,
+								"%.2f → %.2f DPS (%+.2f)", before, after, after - before), changes), unavailable),
+				unavailable);
+	}
+
+	String savedSetupChanges(JsonObject first, JsonObject second)
+	{
+		StringBuilder text = new StringBuilder();
+		JsonObject left = SetupCodec.setup(first), right = SetupCodec.setup(second);
+		boolean changed = false;
+		for (String key : new String[]{"eq", "inv", "rp", "qv", "bp"})
+		{
+			JsonArray a = left.has(key) ? left.getAsJsonArray(key) : new JsonArray();
+			JsonArray b = right.has(key) ? right.getAsJsonArray(key) : new JsonArray();
+			for (int i = 0; i < Math.max(a.size(), b.size()); i++)
+			{
+				JsonElement from = i < a.size() ? a.get(i) : JsonNull.INSTANCE;
+				JsonElement to = i < b.size() ? b.get(i) : JsonNull.INSTANCE;
+				if (SetupCodec.id(from) == SetupCodec.id(to) && SetupCodec.quantity(from) == SetupCodec.quantity(to))
+					continue;
+				String slot = key.equals("eq") ? EQUIPMENT[i] : key.equals("inv") ? "Inventory " + (i + 1)
+						: key.equals("rp") ? "Rune Pouch " + (i + 1) : key.equals("qv") ? "Quiver" : "Bolt Pouch " + (i + 1);
+				if (changed)
+					text.append('\n');
+				text.append(slot).append(": ").append(comparisonItem(from))
+						.append(" → ").append(comparisonItem(to));
+				changed = true;
+			}
+		}
+		for (String key : new String[]{"afi", "sb", "ao"})
+			if (!Objects.equals(left.get(key), right.get(key)))
+			{
+				if (changed)
+					text.append('\n');
+				text.append(key.equals("afi") ? "Additional filtered items differ."
+						: key.equals("sb") ? "Spellbook differs." : "Attack option differs.");
+				changed = true;
+			}
+		if (!changed)
+			text.append("Items and quantities match.");
+		return text.toString();
+	}
+
+	private String comparisonItem(JsonElement item)
+	{
+		int id = SetupCodec.id(item);
+		if (id < 0)
+			return "Empty";
+		JsonObject object = item.getAsJsonObject();
+		String name = object.has("label") ? object.get("label").getAsString()
+				: itemCache.containsKey(id) ? itemCache.get(id).name : "Item " + id;
+		return SetupCodec.quantity(item) > 1 ? name + " ×" + SetupCodec.quantity(item) : name;
+	}
+
+	private void suggestOwnedGear()
+	{
+		if (draft == null || !dpsPanel.usesBuilder() || !dpsPanel.ready())
+		{
+			message("Open gear in Builder and calculate DPS before asking for owned suggestions.");
+			return;
+		}
+		String token = session;
+		long revision = draftRevision, calculation = dpsPanel.revision();
+		JsonObject source = draft.deepCopy();
+		message("Checking compatible owned replacements…");
+		host.availableGear(source, stock ->
+		{
+			if (!suggestionCurrent(token, revision, calculation))
+				return;
+			if (stock.observedAt == 0)
+			{
+				message("Open your Bank to check owned gear.");
+				return;
+			}
+			List<OwnedGear.Proposal> proposals = stock.alternatives(source, host::defaultItem);
+			dpsPanel.evaluateRelatedGear(source, original -> rankOwnedProposals(stock, source, proposals, 0,
+					new LinkedHashMap<>(), original, token, revision, calculation), this::failure);
+		}, this::failure);
+	}
+
+	private boolean suggestionCurrent(String token, long revision, long calculation)
+	{
+		return !disposed && token.equals(session) && revision == draftRevision && calculation == dpsPanel.revision();
+	}
+
+	private void rankOwnedProposals(OwnedGear stock, JsonObject source, List<OwnedGear.Proposal> proposals, int index,
+			Map<OwnedGear.Proposal, ItemInfo> selected, double dps, String token, long revision, long calculation)
+	{
+		if (!suggestionCurrent(token, revision, calculation))
+			return;
+		if (index == proposals.size())
+		{
+			if (selected.isEmpty())
+			{
+				message("No comparable owned replacements found for this setup.");
+				return;
+			}
+			JsonObject result = suggestedDraft(source, selected);
+			JsonObject setup = SetupCodec.setup(result);
+			String name = SetupCodec.name(source);
+			setup.addProperty("name", name.substring(0, Math.min(42, name.length())) + " (owned)");
+			setup.addProperty("fb", false);
+			result.add("layout", BankLayouts.generate(result, editorLayout, editorBottom));
+			newDraft(result);
+			message(String.format(java.util.Locale.ROOT, "Review %d owned replacements · %.2f estimated DPS.",
+					selected.size(), dps));
+			return;
+		}
+		OwnedGear.Proposal proposal = proposals.get(index);
+		List<ItemInfo> available = new ArrayList<>();
+		for (ItemInfo candidate : proposal.choices)
+		{
+			if (!candidate.stackable && SetupCodec.quantity(proposal.before) > 1)
+				continue;
+			selected.put(proposal, candidate);
+			try
+			{
+				stock.requireReplacementStock(source, selected);
+				available.add(candidate);
+			}
+			catch (IllegalStateException ignored)
+			{
+				// Other slots already require this stock.
+			}
+		}
+		selected.remove(proposal);
+		if (proposal.container.equals("inv") && !available.isEmpty())
+			selected.put(proposal, available.get(0));
+		if (proposal.container.equals("eq") && !available.isEmpty())
+			rankOwnedSlot(stock, source, proposals, index, selected, available, 0, null, dps,
+					token, revision, calculation);
+		else
+			rankOwnedProposals(stock, source, proposals, index + 1, selected, dps, token, revision, calculation);
+	}
+
+	private void rankOwnedSlot(OwnedGear stock, JsonObject source, List<OwnedGear.Proposal> proposals, int index,
+			Map<OwnedGear.Proposal, ItemInfo> selected, List<ItemInfo> choices, int next, ItemInfo best, double dps,
+			String token, long revision, long calculation)
+	{
+		if (!suggestionCurrent(token, revision, calculation))
+			return;
+		OwnedGear.Proposal proposal = proposals.get(index);
+		if (next == choices.size())
+		{
+			if (best == null)
+				selected.remove(proposal);
+			else
+				selected.put(proposal, best);
+			rankOwnedProposals(stock, source, proposals, index + 1, selected, dps, token, revision, calculation);
+			return;
+		}
+		ItemInfo candidate = choices.get(next);
+		selected.put(proposal, candidate);
+		dpsPanel.evaluateRelatedGear(suggestedDraft(source, selected), score ->
+				rankOwnedSlot(stock, source, proposals, index, selected, choices, next + 1,
+						best == null || score > dps ? candidate : best, best == null || score > dps ? score : dps,
+						token, revision, calculation), reason ->
+				rankOwnedSlot(stock, source, proposals, index, selected, choices, next + 1, best, dps,
+						token, revision, calculation));
+	}
+
+	private static JsonObject suggestedDraft(JsonObject source, Map<OwnedGear.Proposal, ItemInfo> selected)
+	{
+		JsonObject draft = source.deepCopy();
+		for (Map.Entry<OwnedGear.Proposal, ItemInfo> entry : selected.entrySet())
+		{
+			OwnedGear.Proposal slot = entry.getKey();
+			JsonObject item = slot.before.getAsJsonObject().deepCopy();
+			item.addProperty("id", entry.getValue().id);
+			item.addProperty("label", entry.getValue().name);
+			SetupCodec.setup(draft).getAsJsonArray(slot.container).set(slot.index, item);
+		}
+		return draft;
+	}
+
+	private void renderAlternativesPanel()
+	{
+		JPanel alternatives = vertical();
+		alternativesContent = alternatives;
+		if (!host.settings().autoAlternatives())
+			alternatives.add(button("Refresh alternatives", this::refreshAlternatives));
+		alternatives.add(alternativeRows);
+		builder.add(disclosure(ALTERNATIVES, alternatives));
+	}
+
+	private void renderLoadoutSlots(JsonObject setup)
+	{
+		JPanel inventory = itemGrid(7, 4);
+		inventory.setName("inventoryGrid");
+		for (int i = 0; i < 28; i++)
+			inventory.add(slot("inv", i));
+		builder.add(loadoutSection("Inventory", inventory));
+		JPanel runes = itemGrid(1, 4);
+		for (int i = 0; i < 4; i++)
+			runes.add(slot("rp", i));
+		builder.add(loadoutSection("Rune Pouch", runes));
+		if (setup.has("bp") && setup.get("bp").isJsonArray())
+		{
+			JPanel bolts = itemGrid(1, 4);
+			for (int i = 0; i < 4; i++)
+				bolts.add(slot("bp", i));
+			builder.add(loadoutSection("Bolt Pouch", bolts));
+		}
+
+		JPanel equipment = new JPanel(new GridBagLayout());
+		equipment.setName("equipmentGrid");
+		int[][] positions = {{0, 1, 0}, {1, 0, 1}, {2, 1, 1}, {13, 2, 1}, {3, 0, 2}, {4, 1, 2}, {5, 2, 2}, {7, 1, 3},
+				{9, 0, 4}, {10, 1, 4}, {12, 2, 4}};
+		for (int[] position : positions)
+		{
+			GridBagConstraints c = new GridBagConstraints();
+			c.gridx = position[1];
+			c.gridy = position[2];
+			c.insets = new Insets(0, 0, 0, 0);
+			equipment.add(slot("eq", position[0]), c);
+		}
+		equipment.setPreferredSize(new Dimension(132, 220));
+		builder.add(loadoutSection("Equipment", equipment));
+		spellbook.setBorder(highlighting() && differences.contains("spellbook")
+				? BorderFactory.createLineBorder(highlightColor(), 2)
+				: javax.swing.UIManager.getBorder("ComboBox.border"));
+		spellbook.setPreferredSize(new Dimension(132, 28));
+		builder.add(loadoutSection("Spellbook", spellbook));
+		JPanel quiver = itemGrid(1, 1);
+		quiver.add(slot("qv", 0));
+		builder.add(loadoutSection("Quiver", quiver));
+
+		int extraCount = Math.max(4, ((setup.getAsJsonObject("afi").size() + 3) / 4) * 4);
+		JPanel extras = itemGrid(extraCount / 4, 4);
+		for (int i = 0; i < extraCount; i++)
+			extras.add(slot("afi", i));
+		builder.add(loadoutSection("Additional filtered items", extras));
+		notes.setName("loadoutNotes");
+		notes.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+		builder.add(loadoutSection("Notes", notes));
+	}
+
+	private void renderLoadoutOptions(JsonObject setup)
+	{
+		JPanel loadoutOptions = vertical();
+		loadoutOptions.add(button("Max pouch runes (16k)", () ->
+		{
+			for (JsonElement e : setup.getAsJsonArray("rp"))
+				if (!e.isJsonNull())
+					e.getAsJsonObject().addProperty("q", 16000);
+			markDirty();
+			renderBuilder();
+		}));
+		loadoutOptions.add(button("Add Bolt Pouch slots", () ->
+		{
+			if (!setup.has("bp") || !setup.get("bp").isJsonArray())
+				setup.add("bp", SetupCodec.empty(4));
+			markDirty();
+			renderBuilder();
+		}));
+		loadoutOptions.add(button("Capture attack option", () ->
+		{
+			String token = session;
+			host.capture(actual ->
+			{
+				if (!disposed && token.equals(session))
+				{
+					JsonObject current = SetupCodec.setup(actual);
+					setup.addProperty("ao", current.has("ao") ? current.get("ao").getAsString() : "");
+					markDirty();
+					renderBuilder();
+				}
+			}, this::failure);
+		}));
+		loadoutOptions.add(button("Ignore attack option", () ->
+		{
+			setup.remove("ao");
+			markDirty();
+			renderBuilder();
+		}));
+		if (setup.has("ao") && !setup.get("ao").isJsonNull() && !setup.get("ao").getAsString().isEmpty())
+			loadoutOptions.add(info("Attack option: " + setup.get("ao").getAsString(), 1));
+		JButton addFiltered = button("Add filtered item",
+				() -> editSlot("afi", SetupCodec.setup(draft).getAsJsonObject("afi").size()));
+		addFiltered.setEnabled(setup.getAsJsonObject("afi").size() < 256);
+		loadoutOptions.add(addFiltered);
+		builder.add(disclosure("Loadout options", loadoutOptions));
+	}
+
+	private void renderBankOptions()
+	{
+		JPanel bankOptions = vertical();
+		bankOptions.add(bankLayout);
+		bankOptions.add(bottomToTop);
+		bankOptions.add(button("Move bank item", () -> attempt(this::moveBankItem)));
+		builder.add(disclosure("Bank filtering and layout", bankOptions));
+	}
+
+	private void moveBankItem()
+	{
+		String token = session;
+		JsonArray layout = draft.getAsJsonArray("layout");
+		JComboBox<String> source = new JComboBox<>();
+		List<Integer> positions = new ArrayList<>();
+		for (int i = 0; i < layout.size(); i++)
+		{
+			int id = layout.get(i).getAsInt();
+			if (id > 0)
+			{
+				positions.add(i);
+				ItemInfo info = itemCache.get(id);
+				source.addItem((i + 1) + ": " + (info == null ? "Item " + id : info.name));
+			}
+		}
+		if (positions.isEmpty())
+			throw new IllegalStateException("Add an item to the Bank layout first.");
+		javax.swing.JSpinner destination = new javax.swing.JSpinner(
+				new javax.swing.SpinnerNumberModel(1, 1, 8192, 1));
+		JPanel form = vertical();
+		form.add(text("Item to move"));
+		form.add(source);
+		form.add(text("Destination slot (8 slots per row)"));
+		form.add(destination);
+		if (!StudioComponents.confirm(this, form, "Move bank item", "Move item") || disposed || !token.equals(session)
+				|| layout != draft.getAsJsonArray("layout"))
+			return;
+		try
+		{
+			destination.commitEdit();
+		}
+		catch (java.text.ParseException ex)
+		{
+			throw new IllegalArgumentException("Enter a destination slot from 1 to 8192.");
+		}
+		int from = positions.get(source.getSelectedIndex()), to = (Integer) destination.getValue() - 1;
+		if (from == to)
+			return;
+		while (layout.size() <= to)
+			layout.add(-1);
+		JsonElement item = layout.get(from);
+		layout.set(from, layout.get(to));
+		layout.set(to, item);
+		editorLayout = BankLayouts.Mode.CUSTOM;
+		markDirty();
+		renderBuilder();
+		syncBankFilter();
+		message("Bank layout updated. Changes are saved automatically.");
+	}
+
+	private void renderSetupDetails()
+	{
+		JPanel details = vertical();
+		details.add(text("Section"));
+		details.add(section);
+		JTextField newSection = new JTextField();
+		newSection.setName("builderNewSection");
+		newSection.setToolTipText("New section name (1–60 characters)");
+		details.add(newSection);
+		Runnable addSection = () -> attempt(() -> createBuilderSection(newSection.getText()));
+		newSection.addActionListener(e -> addSection.run());
+		details.add(button("+ Create section", addSection));
+		details.add(button("Save copy", () -> saveDraft(true)));
+		builder.add(disclosure("Setup details", details));
 	}
 
 	void createBuilderSection(String input)
@@ -2442,8 +3158,7 @@ public final class StudioPanel extends PluginPanel
 
 	private boolean highlighting()
 	{
-		return draft != null
-				&& (!SetupCodec.setup(draft).has("hd") || SetupCodec.setup(draft).get("hd").getAsBoolean());
+		return draft != null && SetupCodec.setup(draft).has("hd") && SetupCodec.setup(draft).get("hd").getAsBoolean();
 	}
 
 	private Color highlightColor()
@@ -2521,10 +3236,17 @@ public final class StudioPanel extends PluginPanel
 		{
 			JsonObject extras = s.getAsJsonObject(key);
 			List<String> keys = new ArrayList<>(extras.keySet());
-			if (index < keys.size())
-				extras.remove(keys.get(index));
-			if (value != null && !value.isJsonNull())
-				extras.add(String.valueOf(SetupCodec.id(value)), value);
+			if (index >= keys.size() && extras.size() >= 256 && value != null && !value.isJsonNull())
+				throw new IllegalArgumentException("Additional filtered items are limited to 256.");
+			JsonObject updated = new JsonObject();
+			for (int i = 0; i < keys.size(); i++)
+				if (i != index)
+					updated.add(keys.get(i), extras.get(keys.get(i)));
+				else if (value != null && !value.isJsonNull())
+					updated.add(String.valueOf(SetupCodec.id(value)), value);
+			if (index >= keys.size() && value != null && !value.isJsonNull())
+				updated.add(String.valueOf(SetupCodec.id(value)), value);
+			s.add(key, updated);
 		}
 		else
 		{
@@ -2551,7 +3273,14 @@ public final class StudioPanel extends PluginPanel
 										? "Bolt Pouch"
 										: key.equals("qv") ? "Quiver" : "Additional filtered items";
 		LoadoutSlotButton button = new LoadoutSlotButton(id > 0 ? String.valueOf(id) : id == 0 ? "?" : empty);
-		button.addActionListener(e -> editSlot(key, index));
+		button.addActionListener(e ->
+		{
+			if (id > 0 && (key.equals("eq") || key.equals("inv")) && differences.contains(key + ":" + index)
+					&& !SlotPreferences.required(entry))
+				openSlotAlternatives(button, key, index);
+			else
+				editSlot(key, index);
+		});
 		button.setName("itemSlot");
 		button.putClientProperty("slotContainer", key);
 		button.putClientProperty("slotIndex", index);
@@ -2598,7 +3327,13 @@ public final class StudioPanel extends PluginPanel
 								: SetupCodec.quantity(entry) == 0 ? "unknown" : SetupCodec.quantity(entry)));
 				if (key.equals("rp") && SetupCodec.quantity(entry) > 16000)
 					button.setToolTipText(button.getToolTipText() + " - effective pouch target 16000 (capacity)");
+				if (SlotPreferences.required(entry))
+					button.setToolTipText("Required · " + button.getToolTipText());
 				button.putClientProperty("baseTooltip", button.getToolTipText());
+				int amount = SetupCodec.quantity(entry);
+				button.getAccessibleContext().setAccessibleName(info.name
+						+ (SetupCodec.unlimited(entry) ? ", any quantity" : amount > 1 ? ", " + amount : "")
+						+ ", " + container + " slot " + (index + 1) + " - edit item");
 				updateDifferenceBorders(builder);
 			});
 		button.setTransferHandler(new TransferHandler()
@@ -2684,6 +3419,64 @@ public final class StudioPanel extends PluginPanel
 		return button;
 	}
 
+	private void openSlotAlternatives(JButton anchor, String key, int index)
+	{
+		String token = session;
+		long revision = draftRevision;
+		host.availableGear(draft.deepCopy(), stock ->
+		{
+			if (disposed || !token.equals(session) || revision != draftRevision)
+				return;
+			javax.swing.JPopupMenu menu = new javax.swing.JPopupMenu();
+			OwnedGear.Proposal proposal = stock.alternatives(draft, host::defaultItem).stream()
+					.filter(candidate -> key.equals(candidate.container) && index == candidate.index)
+					.findFirst().orElse(null);
+			if (proposal == null)
+			{
+				javax.swing.JMenuItem status = new javax.swing.JMenuItem(
+						stock.observedAt == 0 ? "Open your Bank to check alternatives" : "No owned alternatives for this slot");
+				status.setEnabled(false);
+				menu.add(status);
+			}
+			else
+				for (ItemInfo item : proposal.choices)
+				{
+					JsonObject current = proposal.before.getAsJsonObject();
+					javax.swing.JMenu candidate = new javax.swing.JMenu(item.name
+							+ (SlotPreferences.pin(current) == item.id ? " (pinned)" : ""));
+					candidate.putClientProperty("html.disable", true);
+					addSlotAlternativeAction(candidate, "Use alternative", () -> attempt(() ->
+							applyOwnedSelection(java.util.Collections.singletonMap(proposal, item), token)));
+					addSlotAlternativeAction(candidate, "Pin alternative", () -> attempt(() ->
+					{
+						if (!token.equals(session) || revision != draftRevision)
+							return;
+						get(key, index).getAsJsonObject().addProperty(SlotPreferences.PIN, item.id);
+						changedSlot();
+					}));
+					addSlotAlternativeAction(candidate, "Exclude alternative", () -> attempt(() ->
+					{
+						if (!token.equals(session) || revision != draftRevision)
+							return;
+						SlotPreferences.exclude(get(key, index).getAsJsonObject(), item.id);
+						changedSlot();
+					}));
+					menu.add(candidate);
+				}
+			addSlotAlternativeAction(menu, "Search for an item", () -> editSlot(key, index));
+			themeMenu(menu);
+			if (anchor.isShowing())
+				menu.show(anchor, 0, anchor.getHeight());
+		}, this::failure);
+	}
+
+	private static void addSlotAlternativeAction(JComponent menu, String label, Runnable action)
+	{
+		javax.swing.JMenuItem option = new javax.swing.JMenuItem(label);
+		option.addActionListener(e -> action.run());
+		menu.add(option);
+	}
+
 	private void refreshCatalogue()
 	{
 		if (disposed)
@@ -2745,6 +3538,7 @@ public final class StudioPanel extends PluginPanel
 				validateSlot(key, index, item);
 				checkExtraDuplicate(key, index, item);
 				fieldsToDraft();
+				preserveBankPosition(before, item);
 				put(key, index, item);
 				rebuildDraftLayout();
 				markDirty();
@@ -2785,7 +3579,7 @@ public final class StudioPanel extends PluginPanel
 	String dragPayload(String key, int index)
 	{
 		return validSlot(key, index) && !get(key, index).isJsonNull()
-				? "loadout-slot:" + session + ":" + key + ":" + index
+				? "loadout-slot:" + session + ":" + key + ":" + index + ":" + draftRevision
 				: null;
 	}
 
@@ -2809,7 +3603,8 @@ public final class StudioPanel extends PluginPanel
 					return true;
 			return false;
 		}
-		if (!parts[0].equals("loadout-slot") || parts.length != 4 || !validSlot(parts[2], Integer.parseInt(parts[3])))
+		if (!parts[0].equals("loadout-slot") || parts.length != 5 || Long.parseLong(parts[4]) != draftRevision
+				|| !validSlot(parts[2], Integer.parseInt(parts[3])))
 			return false;
 		JsonElement item = get(parts[2], Integer.parseInt(parts[3]));
 		if (item.isJsonNull())
@@ -2908,7 +3703,7 @@ public final class StudioPanel extends PluginPanel
 				&& !info.name.equalsIgnoreCase("Bolt rack"))
 			throw new IllegalArgumentException("Bolt pouch accepts bolts only.");
 		if (key.equals("qv") && info != null
-				&& !info.name.toLowerCase(java.util.Locale.ROOT).matches(".*(arrow|bolt)s?(?: \\(.*\\))?$"))
+				&& !info.name.toLowerCase(java.util.Locale.ROOT).matches(".*(arrow|bolt)s?(?: ?\\(.*\\))?$"))
 			throw new IllegalArgumentException("Quiver accepts arrows or bolts.");
 		if (key.equals("eq") && info != null && info.slot != index)
 			throw new IllegalArgumentException("This item belongs in a different Equipment slot.");
@@ -2926,6 +3721,44 @@ public final class StudioPanel extends PluginPanel
 		javax.swing.JMenuItem search = new javax.swing.JMenuItem("Update Slot from Search");
 		search.addActionListener(e -> editSlot(key, index));
 		menu.add(search);
+		if (SetupCodec.id(current) > 0)
+		{
+			int id = SetupCodec.id(current);
+			javax.swing.JMenuItem sources = new javax.swing.JMenuItem("Item sources on OSRS Wiki");
+			sources.addActionListener(e -> host.describe(id, item ->
+			{
+				if (!disposed)
+					attempt(() -> host.openItemWiki(item.name));
+			}));
+			menu.add(sources);
+		}
+		if (!current.isJsonNull() && !key.equals("afi"))
+		{
+			javax.swing.JMenuItem required = new javax.swing.JMenuItem(
+					SlotPreferences.required(current) ? "Unmark required" : "Mark required");
+			required.addActionListener(e -> attempt(() ->
+			{
+				JsonObject item = get(key, index).getAsJsonObject();
+				if (SlotPreferences.required(item))
+					item.remove(SlotPreferences.REQUIRED);
+				else
+					item.addProperty(SlotPreferences.REQUIRED, true);
+				changedSlot();
+			}));
+			menu.add(required);
+			if (current.getAsJsonObject().has(SlotPreferences.PIN) || current.getAsJsonObject().has(SlotPreferences.EXCLUDE))
+			{
+				javax.swing.JMenuItem reset = new javax.swing.JMenuItem("Reset alternative preferences");
+				reset.addActionListener(e -> attempt(() ->
+				{
+					JsonObject item = get(key, index).getAsJsonObject();
+					item.remove(SlotPreferences.PIN);
+					item.remove(SlotPreferences.EXCLUDE);
+					changedSlot();
+				}));
+				menu.add(reset);
+			}
+		}
 		if (!key.equals("afi"))
 		{
 			javax.swing.JMenuItem capture = new javax.swing.JMenuItem("Update Slot from " + (key.equals("eq")
@@ -3053,6 +3886,20 @@ public final class StudioPanel extends PluginPanel
 			replaceLibraryItems(original, replacement, targets);
 	}
 
+	private void preserveBankPosition(JsonElement before, JsonElement after)
+	{
+		if (editorLayout != BankLayouts.Mode.CUSTOM || SetupCodec.id(before) < 1
+				|| SetupCodec.id(after) < 1 || SetupCodec.id(before) == SetupCodec.id(after))
+			return;
+		JsonArray cells = draft.getAsJsonArray("layout");
+		for (int i = 0; i < cells.size(); i++)
+			if (cells.get(i).getAsInt() == SetupCodec.id(before))
+			{
+				cells.set(i, new com.google.gson.JsonPrimitive(SetupCodec.id(after)));
+				break;
+			}
+	}
+
 	private void changedSlot()
 	{
 		fieldsToDraft();
@@ -3124,7 +3971,9 @@ public final class StudioPanel extends PluginPanel
 			if (!info.stackable && quantity > 1)
 				throw new IllegalArgumentException("Non-stackable items need separate slots.");
 			JsonElement previous = get(key, index);
-			JsonObject item = SetupCodec.item(id, quantity);
+			JsonObject item = SetupCodec.id(previous) == id ? previous.getAsJsonObject().deepCopy()
+					: SetupCodec.item(id, quantity);
+			item.addProperty("q", quantity);
 			slotRules(item, previous);
 			if (quantity == 0)
 				item.addProperty("sc", "None");
@@ -3132,6 +3981,7 @@ public final class StudioPanel extends PluginPanel
 				item.addProperty("sc", "Standard");
 			validateSlot(key, index, item);
 			checkExtraDuplicate(key, index, item);
+			preserveBankPosition(previous, item);
 			put(key, index, item);
 			changedSlot();
 			message(quantity == 0 ? "Unlimited: quantity matching is disabled for this slot." : "Slot updated.");
@@ -3146,7 +3996,10 @@ public final class StudioPanel extends PluginPanel
 		{
 			if (disposed || !token.equals(session) || !before.equals(get(key, index)))
 				return;
-			JsonElement item = SetupCodec.setup(actual).getAsJsonArray(key).get(index).deepCopy();
+			JsonObject captured = SetupCodec.setup(actual);
+			JsonArray slots = captured.has(key) && captured.get(key).isJsonArray()
+					? captured.getAsJsonArray(key) : new JsonArray();
+			JsonElement item = index < slots.size() ? slots.get(index).deepCopy() : JsonNull.INSTANCE;
 			if (item.isJsonNull())
 			{
 				put(key, index, JsonNull.INSTANCE);
@@ -3162,6 +4015,7 @@ public final class StudioPanel extends PluginPanel
 				{
 					slotRules(item.getAsJsonObject(), before);
 					validateSlot(key, index, item);
+					preserveBankPosition(before, item);
 					put(key, index, item);
 					changedSlot();
 				});
@@ -3180,7 +4034,8 @@ public final class StudioPanel extends PluginPanel
 		{
 			fieldsToDraft();
 			SetupCodec.validate(draft, false);
-			String chosenSection = sectionIds.get(Math.max(0, section.getSelectedIndex()));
+			int sectionIndex = section.getSelectedIndex();
+			String chosenSection = sectionIndex < 0 ? null : section.getItemAt(sectionIndex).value;
 			boolean chosenFavorite = favorite.isSelected();
 			String id = copy || editingId == null ? UUID.randomUUID().toString() : editingId;
 			commit(l ->
@@ -3204,13 +4059,17 @@ public final class StudioPanel extends PluginPanel
 			});
 			String storedName = SetupCodec.name(library.find(id).portable);
 			SetupCodec.setup(draft).addProperty("name", storedName);
-			boolean beforeRendering = rendering;
-			rendering = true;
-			setupName.setText(storedName);
-			rendering = beforeRendering;
+			if (!setupName.getText().trim().equals(storedName))
+			{
+				boolean beforeRendering = rendering;
+				rendering = true;
+				setTextKeepingCaret(setupName, storedName);
+				rendering = beforeRendering;
+			}
 			editingId = id;
 			dirty = false;
-			clearRecovery();
+			if (recovery == null)
+				clearRecovery();
 			draftLabel.setText("Saved setup");
 			setupName.setToolTipText(setupName.getText() + " - Saved setup");
 			message("Saved to this character/profile library.");
@@ -3222,6 +4081,8 @@ public final class StudioPanel extends PluginPanel
 		if (draft == null)
 			return;
 		fieldsToDraft();
+		gearReadiness.setText("Worn gear: checking…");
+		message("Checking your worn gear and inventory…");
 		host.requestGear();
 		String token = session;
 		long revision = draftRevision;
@@ -3233,9 +4094,15 @@ public final class StudioPanel extends PluginPanel
 			differences.addAll(result);
 			updateDifferenceBorders(builder);
 			updateGearReadiness(result);
-			message(result.size()
-					+ " difference(s). Fuzzy variants, Stack comparison, unordered Inventory and Ammo preferences are applied.");
-		}, this::failure);
+			message(result.isEmpty() ? "Your worn gear and inventory match this setup."
+					: result.size() + " differences with your worn gear and inventory.");
+		}, error ->
+		{
+			if (disposed || !token.equals(session) || revision != draftRevision)
+				return;
+			refreshGearComparison();
+			failure(error);
+		});
 	}
 
 	void acceptLiveGear(JsonObject actual)
@@ -3251,7 +4118,7 @@ public final class StudioPanel extends PluginPanel
 	{
 		if (draft == null || liveActual == null)
 		{
-			gearReadiness.setText("Live check: log in");
+			gearReadiness.setText("Worn gear: log in to check");
 			gearReadiness.setToolTipText("Current gear is unknown until logged in.");
 			if (liveActual == null)
 			{
@@ -3261,7 +4128,7 @@ public final class StudioPanel extends PluginPanel
 			return;
 		}
 		Set<String> next = SetupComparison.differences(draft, liveActual, ignoreAmmo.isSelected(),
-				SetupVariationMapping::map);
+				SetupVariationMapping::fuzzy);
 		differences.clear();
 		differences.addAll(next);
 		updateGearReadiness(next);
@@ -3273,7 +4140,8 @@ public final class StudioPanel extends PluginPanel
 
 	private void updateGearReadiness(Set<String> result)
 	{
-		gearReadiness.setText(result.isEmpty() ? "Gear matches setup" : result.size() + " gear difference(s)");
+		gearReadiness.setText(result.isEmpty() ? "Worn gear: matches setup"
+				: "Worn gear: " + result.size() + (result.size() == 1 ? " difference" : " differences"));
 		if (result.isEmpty())
 		{
 			gearReadiness.setToolTipText("Compared with your current local gear.");
@@ -3310,24 +4178,134 @@ public final class StudioPanel extends PluginPanel
 			if (child instanceof JButton && "itemSlot".equals(child.getName()))
 			{
 				JButton slot = (JButton) child;
-				String key = slot.getClientProperty("slotContainer") + ":" + slot.getClientProperty("slotIndex");
+				String container = (String) slot.getClientProperty("slotContainer");
+				int index = (int) slot.getClientProperty("slotIndex");
+				String key = container + ":" + index;
 				slot.setBorder(BorderFactory.createLineBorder(slotDifferent(key) ? highlightColor() : BG,
 						slotDifferent(key) ? 2 : 1));
-				slot.getAccessibleContext()
-						.setAccessibleDescription(slotDifferent(key) ? differenceReason(key) : "Matches current gear");
+				String status = liveActual == null ? "Current gear unknown: log in to check"
+						: differences.contains(key) ? differenceReason(key) : "";
+				if (draft != null && differences.contains(key))
+				{
+					String locations = itemLocations(get(container, index));
+					if (!locations.isEmpty())
+						status = status.isEmpty() ? locations : status + "\n" + locations;
+				}
+				slot.getAccessibleContext().setAccessibleDescription(status.isEmpty() ? "Matches current gear" : status);
 				String base = (String) slot.getClientProperty("baseTooltip");
 				if (base != null)
-					slot.setToolTipText(base + (slotDifferent(key) ? " · " + differenceReason(key) : ""));
+					slot.setToolTipText(base + (status.isEmpty() ? "" : "\n" + status));
 			}
 			if (child instanceof Container)
 				updateDifferenceBorders((Container) child);
 		}
 	}
 
+	void acceptObservedBank(Map<Integer, Integer> stock)
+	{
+		acceptObservedBank(stock, Map.of());
+	}
+
+	void acceptObservedBank(Map<Integer, Integer> stock, Map<Integer, Integer> potionDoses)
+	{
+		if (disposed || Objects.equals(observedBank, stock) && observedPotionDoses.equals(potionDoses))
+			return;
+		observedBank = stock;
+		observedPotionDoses = potionDoses;
+		observedBankFuzzy.clear();
+		observedBankExact.clear();
+		if (stock != null)
+			stock.forEach((id, quantity) -> observedBankExact.merge(EquipmentVariants.base(id),
+					(long) quantity, Long::sum));
+		updateDifferenceBorders(builder);
+		scheduleAlternatives();
+	}
+
+	private String bankItemStatus(JsonElement item, boolean inPotionStorage)
+	{
+		int id = SetupCodec.id(item);
+		if (id < 1)
+			return "";
+		if (observedBank == null)
+			return inPotionStorage ? "" : "Open your Bank to check stock";
+		JsonObject expected = item.getAsJsonObject();
+		int bankId = host.bankItemId(id);
+		long quantity = expected.has("f") && expected.get("f").getAsBoolean()
+				? observedBankFuzzy.computeIfAbsent(bankId, this::fuzzyBankQuantity)
+				: observedBankExact.getOrDefault(EquipmentVariants.base(bankId), 0L);
+		return quantity > 0 ? "Bank (last seen): " + quantity : inPotionStorage ? "" : "Not seen in Bank";
+	}
+
+	private long fuzzyBankQuantity(int bankId)
+	{
+		int variation = SetupVariationMapping.fuzzy(bankId);
+		long quantity = 0;
+		for (Map.Entry<Integer, Integer> stock : observedBank.entrySet())
+		{
+			int id = stock.getKey();
+			if (EquipmentVariants.same(bankId, id) || SetupVariationMapping.fuzzy(id) == variation)
+				quantity += stock.getValue();
+		}
+		return quantity;
+	}
+
+	private String itemLocations(JsonElement item)
+	{
+		if (SetupCodec.id(item) < 1)
+			return "";
+		StringBuilder text = new StringBuilder("Item locations");
+		if (liveActual != null)
+		{
+			JsonObject equipped = SetupCodec.setup(liveActual);
+			appendItemLocation(text, item, equipped, "inv", "Inventory");
+			appendItemLocation(text, item, equipped, "eq", "Equipment");
+			appendItemLocation(text, item, equipped, "rp", "Rune Pouch");
+			appendItemLocation(text, item, equipped, "qv", "Quiver");
+			appendItemLocation(text, item, equipped, "bp", "Bolt Pouch");
+		}
+		int doses = observedPotionDoses.getOrDefault(SetupCodec.id(item), 0);
+		if (doses > 0)
+			text.append("\nPotion Storage (last seen): ").append(doses).append(doses == 1 ? " dose" : " doses");
+		String bank = bankItemStatus(item, doses > 0);
+		if (!bank.isEmpty())
+			text.append('\n').append(bank);
+		return text.toString();
+	}
+
+	private static void appendItemLocation(StringBuilder text, JsonElement expected, JsonObject actual, String key,
+			String label)
+	{
+		if (!actual.has(key) || !actual.get(key).isJsonArray())
+			return;
+		long quantity = 0;
+		for (JsonElement present : actual.getAsJsonArray(key))
+			if (SetupComparison.matches(expected, present, true, SetupVariationMapping::fuzzy))
+				quantity += Math.max(1, SetupCodec.quantity(present));
+		if (quantity > 0)
+			text.append('\n').append(label).append(": ").append(quantity);
+	}
+
 	private boolean slotDifferent(String key)
 	{
 		return highlighting()
 				&& (differences.contains(key) || key.equals("eq:3") && differences.contains("attackOption"));
+	}
+
+	private static String containerLabel(String key)
+	{
+		switch (key)
+		{
+			case "inv":
+				return "Inventory";
+			case "rp":
+				return "Rune Pouch";
+			case "qv":
+				return "Quiver";
+			case "bp":
+				return "Bolt Pouch";
+			default:
+				return "Additional filtered items";
+		}
 	}
 
 	private String differenceReason(String key)
@@ -3349,9 +4327,7 @@ public final class StudioPanel extends PluginPanel
 				? actual.getAsJsonArray(container)
 				: new JsonArray();
 		JsonElement present = index < items.size() ? items.get(index) : JsonNull.INSTANCE;
-		String name = container.equals("eq")
-				? EQUIPMENT[index]
-				: container.toUpperCase(java.util.Locale.ROOT) + " " + (index + 1);
+		String name = container.equals("eq") ? EQUIPMENT[index] : containerLabel(container) + " " + (index + 1);
 		if (SetupCodec.id(expected) == 0)
 			return name + ": unresolved item";
 		if (expected.isJsonObject() && expected.getAsJsonObject().has("q")
@@ -3398,40 +4374,32 @@ public final class StudioPanel extends PluginPanel
 		builder.repaint();
 	}
 
-	private void showAlternativesOnce(boolean available)
+	private void showAlternativesOnce(int groups)
 	{
-		if (!available)
+		alternativeGroups = groups;
+		if (groups == 0)
 		{
 			autoShownAlternativeSession = null;
-			expandedPanels.remove("My gear alternatives");
-			if (alternativesContent != null)
-			{
-				alternativesContent.setVisible(false);
-				Container parent = alternativesContent.getParent();
-				if (parent != null)
-					for (Component child : parent.getComponents())
-						if (child instanceof JButton && "disclosure:My gear alternatives".equals(child.getName()))
-							((JButton) child).setText("+ My gear alternatives");
-			}
-			return;
+			expandedPanels.remove(ALTERNATIVES);
 		}
-		if (session.equals(autoShownAlternativeSession) || !host.settings().autoShowAlternatives())
-			return;
-		autoShownAlternativeSession = session;
-		expandedPanels.add("My gear alternatives");
-		if (alternativesContent != null)
+		else if (!session.equals(autoShownAlternativeSession) && host.settings().autoShowAlternatives())
 		{
-			alternativesContent.setVisible(true);
-			Container parent = alternativesContent.getParent();
-			if (parent != null)
-				for (Component child : parent.getComponents())
-					if (child instanceof JButton && "disclosure:My gear alternatives".equals(child.getName()))
-						((JButton) child).setText("- My gear alternatives");
+			autoShownAlternativeSession = session;
+			expandedPanels.add(ALTERNATIVES);
+		}
+		if (alternativesContent != null && alternativesContent.getParent() != null)
+		{
+			boolean open = expandedPanels.contains(ALTERNATIVES);
+			alternativesContent.setVisible(open);
+			for (Component child : alternativesContent.getParent().getComponents())
+				if (child instanceof JButton && ("disclosure:" + ALTERNATIVES).equals(child.getName()))
+					((JButton) child).setText((open ? "- " : "+ ") + disclosureTitle(ALTERNATIVES));
 		}
 	}
 
 	void refreshAlternatives()
 	{
+		dpsComparisonLabels.clear();
 		if (draft == null)
 			return;
 		long alternativesStarted = System.nanoTime();
@@ -3523,6 +4491,24 @@ public final class StudioPanel extends PluginPanel
 				select.putClientProperty("preserveRenderer", true);
 				select.setToolTipText(proposal.reason);
 				alternativeRows.add(select);
+				if (proposal.container.equals("eq"))
+				{
+					JLabel delta = text("");
+					dpsComparisonLabels.add(delta);
+					alternativeRows.add(delta);
+					select.addActionListener(e ->
+					{
+						ItemInfo item = (ItemInfo) select.getSelectedItem();
+						delta.setText("");
+						if (item != null && item.id > 0 && dpsPanel.usesBuilder() && dpsPanel.ready())
+							dpsPanel.alternative(proposal.index, item.id, value ->
+							{
+								if (!disposed && request == alternativeRequestVersion
+										&& revision == draftRevision && select.getSelectedItem() == item)
+									delta.setText(value);
+							});
+					});
+				}
 				for (OwnedGear.Proposal member : group)
 					choices.put(member, select);
 			}
@@ -3530,7 +4516,8 @@ public final class StudioPanel extends PluginPanel
 				alternativeRows.add(
 						info("No supported owned alternatives found. Missing gear is not automatically replaced.", 3));
 			else
-				alternativeRows.add(button("Use selected alternatives", () -> attempt(() ->
+			{
+				JButton apply = button("Apply alternatives", () -> attempt(() ->
 				{
 					if (!token.equals(session))
 						throw new IllegalStateException("Another setup is open. Check its Bank alternatives.");
@@ -3541,23 +4528,22 @@ public final class StudioPanel extends PluginPanel
 						if (item != null && item.id > 0)
 							selected.put(proposal, item);
 					});
-					host.availableGear(draft.deepCopy(), fresh ->
-					{
-						if (disposed || !token.equals(session))
-							return;
-						attempt(() ->
-						{
-							for (ItemInfo item : selected.values())
-								if (fresh.count(item.id) < 1)
-									throw new IllegalStateException(
-											"An alternative is no longer observed. Check your Bank again.");
-							if (host.settings().checkAlternativeStock())
-								fresh.requireReplacementStock(draft, selected);
-							applyAlternatives(selected);
-						});
-					}, this::failure);
-				})));
-			showAlternativesOnce(!proposals.isEmpty());
+					applyOwnedSelection(selected, token);
+				}));
+				apply.setName("Use selected alternatives");
+				Set<JComboBox<ItemInfo>> selectors = new java.util.LinkedHashSet<>(choices.values());
+				Runnable updateSelection = () ->
+				{
+					long selected = choices.values().stream().filter(box -> box.getSelectedIndex() > 0).count();
+					apply.setText(selected == 0 ? "Apply alternatives"
+							: selected == 1 ? "Apply 1 replacement" : "Apply " + selected + " replacements");
+					apply.setEnabled(selected > 0);
+				};
+				selectors.forEach(box -> box.addActionListener(e -> updateSelection.run()));
+				updateSelection.run();
+				alternativeRows.add(apply);
+			}
+			showAlternativesOnce(new java.util.HashSet<>(choices.values()).size());
 			refreshAlternativeRows();
 		}, error ->
 		{
@@ -3568,6 +4554,31 @@ public final class StudioPanel extends PluginPanel
 				refreshAlternativeRows();
 			}
 		});
+	}
+
+	private void applyOwnedSelection(Map<OwnedGear.Proposal, ItemInfo> selected, String token)
+	{
+		if (disposed || !token.equals(session))
+			return;
+		if (selected.isEmpty())
+		{
+			message("Choose at least one alternative.");
+			return;
+		}
+		host.availableGear(draft.deepCopy(), fresh ->
+		{
+			if (disposed || !token.equals(session))
+				return;
+			attempt(() ->
+			{
+				for (ItemInfo item : selected.values())
+					if (fresh.count(item.id) < 1)
+						throw new IllegalStateException("An alternative is no longer observed. Check your Bank again.");
+				if (host.settings().checkAlternativeStock())
+					fresh.requireReplacementStock(draft, selected);
+				applyAlternatives(selected);
+			});
+		}, this::failure);
 	}
 
 	private boolean preferDivinePouch(OwnedGear owned)
@@ -3583,6 +4594,10 @@ public final class StudioPanel extends PluginPanel
 		for (int i = 0; i < inventory.size(); i++)
 			if (EquipmentVariants.runePouch(SetupCodec.id(inventory.get(i))))
 			{
+				JsonObject pouch = inventory.get(i).getAsJsonObject();
+				if (SlotPreferences.required(pouch) || SlotPreferences.excluded(pouch, divine)
+						|| SlotPreferences.pin(pouch) > 0 && SlotPreferences.pin(pouch) != divine)
+					continue;
 				int normal = SetupCodec.id(inventory.get(i));
 				JsonObject replacement = inventory.get(i).getAsJsonObject().deepCopy();
 				replacement.addProperty("id", divine);
@@ -3619,6 +4634,7 @@ public final class StudioPanel extends PluginPanel
 			OwnedGear.Proposal proposal = e.getKey();
 			ItemInfo item = e.getValue();
 			if (!proposal.before.equals(get(proposal.container, proposal.index))
+					|| SlotPreferences.required(proposal.before)
 					|| proposal.choices.stream().noneMatch(choice -> choice.id == item.id))
 				throw new IllegalStateException("Alternative no longer matches this slot. Check again.");
 			itemCache.put(item.id, item);
@@ -3651,6 +4667,13 @@ public final class StudioPanel extends PluginPanel
 		alternativeRows.add(button("Undo alternatives", () -> attempt(this::undoAlternatives)));
 		syncBankFilter();
 		renderBuilder();
+	}
+
+	private void discardAlternativeUndo()
+	{
+		alternativeUndo = null;
+		alternativeRows.removeAll();
+		draftRevision++;
 	}
 
 	void undoAlternatives()
@@ -3713,76 +4736,55 @@ public final class StudioPanel extends PluginPanel
 		return true;
 	}
 
+	private class LibraryDropHandler extends TransferHandler
+	{
+		private final String target;
+
+		LibraryDropHandler(String target)
+		{
+			this.target = target;
+		}
+
+		@Override
+		public boolean canImport(TransferSupport support)
+		{
+			try
+			{
+				return support.isDataFlavorSupported(DataFlavor.stringFlavor)
+						&& libraryDraggedId((String) support.getTransferable().getTransferData(DataFlavor.stringFlavor),
+								target) != null;
+			}
+			catch (Exception error)
+			{
+				return false;
+			}
+		}
+
+		@Override
+		public boolean importData(TransferSupport support)
+		{
+			try
+			{
+				return canImport(support) && moveLibraryDrop(
+						(String) support.getTransferable().getTransferData(DataFlavor.stringFlavor), target);
+			}
+			catch (Exception error)
+			{
+				failure("Could not move setup to section.");
+				return false;
+			}
+		}
+	}
+
 	private void installLibraryTarget(javax.swing.JComponent component, String target)
 	{
-		component.setTransferHandler(new TransferHandler()
-		{
-			@Override
-			public boolean canImport(TransferSupport support)
-			{
-				try
-				{
-					return support.isDataFlavorSupported(DataFlavor.stringFlavor) && libraryDraggedId(
-							(String) support.getTransferable().getTransferData(DataFlavor.stringFlavor),
-							target) != null;
-				}
-				catch (Exception error)
-				{
-					return false;
-				}
-			}
-
-			@Override
-			public boolean importData(TransferSupport support)
-			{
-				try
-				{
-					return canImport(support) && moveLibraryDrop(
-							(String) support.getTransferable().getTransferData(DataFlavor.stringFlavor), target);
-				}
-				catch (Exception error)
-				{
-					failure("Could not move setup to section.");
-					return false;
-				}
-			}
-		});
+		component.setTransferHandler(new LibraryDropHandler(target));
 	}
 
 	private void installLibrarySource(JButton button, String id, String target)
 	{
-		button.setTransferHandler(new TransferHandler()
+		button.setTransferHandler(new LibraryDropHandler(target)
 		{
-			@Override
-			public boolean canImport(TransferSupport support)
-			{
-				try
-				{
-					return support.isDataFlavorSupported(DataFlavor.stringFlavor) && libraryDraggedId(
-							(String) support.getTransferable().getTransferData(DataFlavor.stringFlavor),
-							target) != null;
-				}
-				catch (Exception error)
-				{
-					return false;
-				}
-			}
-
-			@Override
-			public boolean importData(TransferSupport support)
-			{
-				try
-				{
-					return canImport(support) && moveLibraryDrop(
-							(String) support.getTransferable().getTransferData(DataFlavor.stringFlavor), target);
-				}
-				catch (Exception error)
-				{
-					failure("Could not move setup to section.");
-					return false;
-				}
-			}
-
 			@Override
 			public int getSourceActions(javax.swing.JComponent source)
 			{
@@ -3829,16 +4831,24 @@ public final class StudioPanel extends PluginPanel
 		SetupLibrary.Entry entry = library.find(id);
 		if (entry == null)
 			return;
-		List<String> peers = new ArrayList<>();
+		String query = search.getText().trim().toLowerCase(java.util.Locale.ROOT);
+		List<SetupLibrary.Entry> visible = new ArrayList<>();
 		for (SetupLibrary.Entry candidate : library.setups)
-			if (Objects.equals(candidate.section, entry.section) && candidate.archived == entry.archived)
-				peers.add(candidate.id);
-		int from = peers.indexOf(id), to = from + direction;
-		if (to < 0 || to >= peers.size())
+			if (Objects.equals(candidate.section, entry.section) && candidate.archived == entry.archived
+					&& (!favorites.isSelected() || candidate.favorite)
+					&& LibraryTools.matches(candidate, query, host::itemMatches))
+				visible.add(candidate);
+		sortLibraryEntries(visible);
+		int to = visible.indexOf(entry) + direction;
+		if (!visible.contains(entry) || to < 0 || to >= visible.size())
 			return;
-		String other = peers.get(to);
-		commit(next -> java.util.Collections.swap(next.setups, next.setups.indexOf(next.find(id)),
-				next.setups.indexOf(next.find(other))));
+		String other = visible.get(to).id;
+		commit(next ->
+		{
+			sortLibraryEntries(next.setups);
+			java.util.Collections.swap(next.setups, next.setups.indexOf(next.find(id)),
+					next.setups.indexOf(next.find(other)));
+		});
 		libraryOrder = LoadoutStudioConfig.LibraryOrder.MANUAL;
 		host.libraryOrder(libraryOrder);
 		renderLibrary();
@@ -3857,22 +4867,20 @@ public final class StudioPanel extends PluginPanel
 		list.putClientProperty("html.disable", true);
 		list.setCellRenderer(plainNames());
 		list.setVisibleRowCount(8);
-		JComboBox<String> groups = new JComboBox<>();
-		groups.addItem("Choose setups individually");
+		JComboBox<Choice<String>> groups = new JComboBox<>();
+		groups.addItem(new Choice<>(null, "Choose setups individually"));
 		for (SetupLibrary.Section section : library.sections)
-			groups.addItem(section.name);
+			groups.addItem(new Choice<>(section.id, section.name));
 		groups.setRenderer(plainNames());
 		groups.addActionListener(e ->
 		{
 			list.clearSelection();
-			int group = groups.getSelectedIndex() - 1;
-			if (group >= 0)
-			{
-				String id = library.sections.get(group).id;
+			int group = groups.getSelectedIndex();
+			String id = group < 0 ? null : groups.getItemAt(group).value;
+			if (id != null)
 				for (int i = 0; i < entries.size(); i++)
 					if (Objects.equals(entries.get(i).section, id))
 						list.addSelectionInterval(i, i);
-			}
 		});
 		JPanel panel = vertical();
 		panel.add(info(
@@ -3881,8 +4889,7 @@ public final class StudioPanel extends PluginPanel
 		panel.add(groups);
 		panel.add(new JScrollPane(list));
 		themeForm(panel);
-		if (JOptionPane.showConfirmDialog(this, panel, "Share selected setups", JOptionPane.OK_CANCEL_OPTION,
-				JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION)
+		if (!StudioComponents.confirm(this, panel, "Share selected setups", "Copy selected"))
 			return;
 		if (!owner.equals(recoveryOwner))
 			return;
@@ -3995,15 +5002,26 @@ public final class StudioPanel extends PluginPanel
 		if (editingId != null && ids.contains(editingId))
 			open(library.find(editingId));
 		upgradeBefore = before;
-		upgradeAfter = library.serialize(gson);
+		upgradeAfter = upgradeState(library);
 		message("Updated " + ids.size() + " saved setup(s). Undo last upgrade is available in Library tools.");
+	}
+
+	private String upgradeState(SetupLibrary value)
+	{
+		SetupLibrary copy = SetupLibrary.read(value.serialize(gson), gson);
+		for (SetupLibrary.Entry entry : copy.setups)
+			entry.lastOpened = 0;
+		return copy.serialize(gson);
 	}
 
 	void undoUpgrade()
 	{
-		if (dirty || upgradeBefore == null || !library.serialize(gson).equals(upgradeAfter))
+		if (dirty || upgradeBefore == null || !upgradeState(library).equals(upgradeAfter))
 			throw new IllegalStateException("Library or draft changed. This upgrade can no longer be undone safely.");
 		SetupLibrary previous = SetupLibrary.read(upgradeBefore, gson);
+		for (SetupLibrary.Entry entry : previous.setups)
+			if (library.find(entry.id) != null)
+				entry.lastOpened = library.find(entry.id).lastOpened;
 		host.save(scope, previous.serialize(gson));
 		library = previous;
 		String id = editingId;
@@ -4015,57 +5033,68 @@ public final class StudioPanel extends PluginPanel
 		message("Last item upgrade undone.");
 	}
 
+	private void openExport(String id)
+	{
+		exportSetupId = id;
+		if (tabs.getSelectedIndex() == 3)
+			refreshCode();
+		else
+			tabs.setSelectedIndex(3);
+	}
+
 	private JPanel exportTab()
 	{
 		JPanel p = new JPanel(new BorderLayout(0, 8)), controls = vertical();
-		controls.add(text("Export the open setup"));
+		exportTitle.setName("exportTitle");
+		controls.add(exportTitle);
 		controls.add(format);
 		conversionNotice.setName("conversionNotice");
 		controls.add(conversionNotice);
 		format.setName("exportFormat");
 		exportCompress.setName("exportCompress");
 		exportPretty.setName("exportPrettyPrint");
-		controls.add(row(exportCompress, exportPretty));
+		exportOptions = row(exportPretty, exportCompress);
+		controls.add(exportOptions);
 		exportOptionHint.setName("exportOptionHint");
 		controls.add(exportOptionHint);
 		updateExportOptions();
-		exportPreview = button("Show code", this::refreshCode);
 		exportCopy = button("Copy code", () -> attempt(StudioDiagnostics.Operation.EXPORT_COPY, () ->
 		{
 			refreshCodeOrThrow();
 			host.copyText(code.getText());
 			message("Copied " + format.getSelectedItem() + ".");
 		}));
-		controls.add(row(exportPreview, exportCopy));
+		exportCopy.setEnabled(false);
+		exportReview = button("Review in Builder", this::reviewExportSetup);
+		exportReview.setVisible(false);
+		controls.add(row(button("Close", () -> tabs.setSelectedIndex(exportSetupId == null ? 1 : 0)), exportCopy));
 		exportFeedback.setName("exportFeedback");
 		exportFeedback.setVisible(false);
 		controls.add(exportFeedback);
+		controls.add(exportReview);
 		code.setName("exportCode");
 		code.setEditable(false);
 		code.setLineWrap(false);
 		p.add(controls, BorderLayout.NORTH);
 		p.add(new JScrollPane(code), BorderLayout.CENTER);
-		p.add(disclosure("Import instructions", info(
-				"Inventory Setups: import icon > Import setup > Enter setup data. Bank Tags: right-click the Bank + tab > Import tag tab. Bank Tags do not store Equipment slots, quantities, Spellbook or Notes.",
-				7)), BorderLayout.SOUTH);
 		format.addActionListener(e ->
 		{
 			updateExportOptions();
 			code.setText("");
-			if (draft != null)
+			if (tabs.getSelectedIndex() == 3)
 				refreshCode();
 		});
 		exportCompress.addActionListener(e ->
 		{
 			updateExportOptions();
 			code.setText("");
-			if (draft != null)
+			if (tabs.getSelectedIndex() == 3)
 				refreshCode();
 		});
 		exportPretty.addActionListener(e ->
 		{
 			code.setText("");
-			if (draft != null)
+			if (tabs.getSelectedIndex() == 3)
 				refreshCode();
 		});
 		spellbook.addActionListener(e ->
@@ -4087,9 +5116,9 @@ public final class StudioPanel extends PluginPanel
 		});
 		section.addActionListener(e ->
 		{
-			if (!rendering && section.getSelectedIndex() >= 0 && section.getSelectedIndex() < sectionIds.size())
+			if (!rendering && section.getSelectedIndex() >= 0)
 			{
-				editorSection = sectionIds.get(section.getSelectedIndex());
+				editorSection = section.getItemAt(section.getSelectedIndex()).value;
 				markDirty();
 			}
 		});
@@ -4132,44 +5161,145 @@ public final class StudioPanel extends PluginPanel
 	{
 		int selected = format.getSelectedIndex();
 		boolean studio = selected == 3, json = selected == 0 || studio;
+		exportOptions.setVisible(json);
+		exportCompress.setVisible(studio);
 		exportCompress.setEnabled(studio);
 		exportPretty.setEnabled(json && !(studio && exportCompress.isSelected()));
-		exportCompress.setToolTipText(studio
-				? "GZIP + Base64, importable by Loadout Studio only"
-				: "Inventory Setups and Bank Tags do not accept GZIP. Select Loadout Studio JSON to compress.");
-		exportPretty.setToolTipText(json
-				? "Indent JSON for easier reading; disabled while compressed"
-				: "Bank Tags uses CSV; Pretty Print does not apply.");
+		exportCompress.setToolTipText("Compressed code is importable by Loadout Studio only");
+		exportPretty.setToolTipText("Indent JSON for easier reading");
 		exportOptionHint.setText(studio
-				? (exportCompress.isSelected()
-						? "Compressed code: import into Loadout Studio only."
-						: "Loadout Studio JSON retains item choices and layout.")
-				: selected == 0
-						? "Plain JSON for Inventory Setups. Compress requires Loadout Studio JSON."
-						: "Bank Tags uses CSV. JSON formatting and GZIP do not apply.");
-		exportOptionHint.setRows(3);
-		exportOptionHint.setMaximumSize(new Dimension(500, 62));
+				? "Import via Library > Import."
+				: selected == EXPORT_MOBILE ? "On mobile, open a Bank Tag's menu and choose Import."
+						: selected == 0 ? "In Inventory Setups, use Import setup." : "In Bank Tags, use Import tag.");
 	}
 
 	private void refreshCode()
 	{
+		exportCopy.setEnabled(false);
 		attempt(StudioDiagnostics.Operation.EXPORT_PREVIEW, this::refreshCodeOrThrow);
+	}
+
+	private void reviewExportSetup()
+	{
+		SetupCodec.MissingQuantity issue = exportQuantityIssue;
+		if (exportSetupId == null || Objects.equals(exportSetupId, editingId))
+			tabs.setSelectedIndex(1);
+		else
+		{
+			SetupLibrary.Entry entry = library.find(exportSetupId);
+			if (entry != null)
+				open(entry);
+		}
+		if (issue != null && tabs.getSelectedIndex() == 1
+				&& (exportSetupId == null || Objects.equals(exportSetupId, editingId)))
+		{
+			String token = session;
+			SwingUtilities.invokeLater(() ->
+			{
+				if (!disposed && token.equals(session) && tabs.getSelectedIndex() == 1)
+					focusExportSlot(builder, issue);
+			});
+		}
+	}
+
+	private boolean focusExportSlot(Container root, SetupCodec.MissingQuantity issue)
+	{
+		for (Component child : root.getComponents())
+		{
+			if (child instanceof LoadoutSlotButton)
+			{
+				LoadoutSlotButton slot = (LoadoutSlotButton) child;
+				if (issue.container.equals(slot.getClientProperty("slotContainer"))
+						&& Integer.valueOf(issue.index).equals(slot.getClientProperty("slotIndex")))
+				{
+					slot.scrollRectToVisible(new java.awt.Rectangle(slot.getSize()));
+					slot.requestFocusInWindow();
+					return true;
+				}
+			}
+			else if (child instanceof Container && focusExportSlot((Container) child, issue))
+				return true;
+		}
+		return false;
+	}
+
+	private void updateExportPreview()
+	{
+		if (tabs.getSelectedIndex() == 3)
+			refreshCode();
+		else
+			clearExportPreview();
+	}
+
+	private void clearExportPreview()
+	{
+		code.setText("");
+		exportCopy.setEnabled(false);
+		exportReview.setVisible(false);
+		exportQuantityIssue = null;
+		exportTitle.setText("");
+		exportTitle.setToolTipText(null);
+		conversionNotice.setText("");
+		conversionNotice.setToolTipText(null);
 	}
 
 	private void refreshCodeOrThrow()
 	{
-		code.setText("");
-		if (draft == null)
-			throw new IllegalStateException("Open a setup in the Builder first.");
-		fieldsToDraft();
-		JsonObject p = draft.deepCopy();
-		conversionNotice.setText(format.getSelectedIndex() == 3
+		clearExportPreview();
+		if (exportFeedback.isVisible() && exportFeedback.getText().equals(status.getText()))
+			message("");
+		exportFeedback.setVisible(false);
+		exportFeedback.setText("");
+		SetupLibrary.Entry entry = exportSetupId == null ? null : library.find(exportSetupId);
+		boolean fromBuilder = exportSetupId == null || Objects.equals(exportSetupId, editingId);
+		if ((fromBuilder && draft == null) || (!fromBuilder && entry == null))
+			throw new IllegalStateException("Choose a setup to export.");
+		if (fromBuilder)
+			fieldsToDraft();
+		JsonObject p = (fromBuilder ? draft : entry.portable).deepCopy();
+		SetupCodec.exportFavorite(p, fromBuilder ? editorFavorite : entry.favorite);
+		String title = "Export " + SetupCodec.name(p);
+		exportTitle.setText(title);
+		exportTitle.setToolTipText(title);
+		exportTitle.setMinimumSize(new Dimension(0, exportTitle.getPreferredSize().height));
+		int selected = format.getSelectedIndex();
+		conversionNotice.setText(selected == 3
 				? "Loadout Studio: slots, quantities, item choices, Notes and layout are retained. Use Library > Import to open this code."
-				: format.getSelectedIndex() == 0 ? ConversionReview.inventory(p) : ConversionReview.bank(p));
-		conversionNotice.setRows(format.getSelectedIndex() == 0 || format.getSelectedIndex() == 3 ? 4 : 8);
+				: selected == EXPORT_MOBILE
+						? "Official OSRS Bank Tag: item IDs and positions only. Set the tag name and icon in-game. Potions must be in the Bank."
+						: selected == 0 ? ConversionReview.inventory(p) : ConversionReview.bank(p));
+		conversionNotice.setRows(selected == 1 || selected == 2 ? 8 : 4);
 		conversionNotice.setMaximumSize(new Dimension(500, conversionNotice.getRows() * 18 + 8));
 		conversionNotice.setToolTipText(conversionNotice.getText());
-		if (ignoreAmmo.isSelected())
+		if (selected != 3 && selected != EXPORT_MOBILE)
+			applyExportAmmoOption(p, fromBuilder ? ignoreAmmo.isSelected() : host.settings().ignoreAmmoQuantities());
+		try
+		{
+			if (selected != 3)
+				validateExportItems(p);
+			if (selected == EXPORT_MOBILE)
+				code.setText(codec.mobileBank(p, host::bankItemId));
+			else
+				code.setText(selected == 3
+						? codec.studio(p, exportPretty.isSelected(), exportCompress.isSelected())
+						: selected == 0
+								? codec.inventory(p, exportPretty.isSelected())
+								: codec.bank(p, selected == 2, host::bankItemId));
+		}
+		catch (IllegalArgumentException error)
+		{
+			if (error instanceof SetupCodec.MissingQuantity)
+				exportQuantityIssue = (SetupCodec.MissingQuantity) error;
+			exportReview.setVisible(true);
+			throw error;
+		}
+		code.setCaretPosition(0);
+		exportCopy.setEnabled(true);
+	}
+
+	private static void applyExportAmmoOption(JsonObject p, boolean ignore)
+	{
+		if (ignore)
 			for (String key : new String[]{"eq", "qv"})
 			{
 				JsonArray items = SetupCodec.setup(p).getAsJsonArray(key);
@@ -4183,32 +5313,62 @@ public final class StudioPanel extends PluginPanel
 						items.get(i).getAsJsonObject().remove("sc");
 					}
 			}
-		if (format.getSelectedIndex() != 3)
-		{
-			String invalid = host.itemExportError(p);
-			if (invalid != null)
-				throw new IllegalArgumentException(invalid);
-		}
-		code.setText(format.getSelectedIndex() == 3
-				? codec.studio(p, exportPretty.isSelected(), exportCompress.isSelected())
-				: format.getSelectedIndex() == 0
-						? codec.inventory(p, exportPretty.isSelected())
-						: codec.bank(p, format.getSelectedIndex() == 2, host::bankItemId));
-		code.setCaretPosition(0);
+	}
+
+	private void validateExportItems(JsonObject portable)
+	{
+		String invalid = host.itemExportError(portable);
+		if (invalid != null)
+			throw new IllegalArgumentException(invalid);
 	}
 
 	private void importDialog()
 	{
 		JTextArea input = new JTextArea(12, 34);
-		JScrollPane inputPane = new JScrollPane(input);
-		themeForm(inputPane);
-		int action = JOptionPane.showConfirmDialog(this, inputPane, "Import setup", JOptionPane.OK_CANCEL_OPTION,
-				JOptionPane.PLAIN_MESSAGE);
-		if (action != JOptionPane.OK_OPTION)
+		input.setLineWrap(true);
+		input.setWrapStyleWord(true);
+		JPanel form = vertical();
+		JLabel label = text("Setup code");
+		label.setLabelFor(input);
+		form.add(label);
+		form.add(new CompactStatusArea("Paste a setup JSON or Bank Tag code. You can review it before importing."));
+		form.add(scroll(input));
+		themeForm(form);
+		if (!StudioComponents.confirm(this, form, "Import setup", "Review import"))
 			return;
+		importCode(input.getText());
+	}
+
+	private void importFile()
+	{
 		attempt(StudioDiagnostics.Operation.IMPORT, () ->
 		{
-			String text = SetupExportText.unpack(input.getText());
+			List<net.runelite.client.util.Filepath> files = new net.runelite.client.util.Filepath.Chooser()
+					.setIsOpen().setAcceptsFiles().setDialogTitle("Import setup file")
+					.addExtensionFilter("Setup files", "json", "txt", "csv")
+					.showDialog(this);
+			if (files.isEmpty())
+				return;
+			try (java.io.InputStream input = files.get(0).openInputStream())
+			{
+				byte[] bytes = input.readNBytes(4 * 1024 * 1024 + 1);
+				if (bytes.length > 4 * 1024 * 1024)
+					throw new IllegalArgumentException("Select a setup file smaller than 4 MiB.");
+				importCode(new String(bytes, java.nio.charset.StandardCharsets.UTF_8).replaceFirst("^\uFEFF", ""));
+			}
+			catch (java.io.IOException error)
+			{
+				throw new IllegalArgumentException("Could not read the selected setup file.", error);
+			}
+		});
+	}
+
+	private void importCode(String input)
+	{
+		String owner = recoveryOwner;
+		attempt(StudioDiagnostics.Operation.IMPORT, () ->
+		{
+			String text = SetupExportText.unpack(input);
 			JsonElement parsed = text.startsWith("{") ? codec.parse(text) : null;
 			if (parsed != null && parsed.isJsonObject() && parsed.getAsJsonObject().has("sections")
 					&& parsed.getAsJsonObject().has("setups"))
@@ -4216,51 +5376,114 @@ public final class StudioPanel extends PluginPanel
 				if (parsed.getAsJsonObject().has("libraryBundle"))
 				{
 					SetupLibrary incoming = SetupLibrary.read(text, gson);
-					if (JOptionPane.showConfirmDialog(this,
-							"Add " + incoming.setups.size() + " shared setup copies? Existing setups stay intact.",
-							"Import shared bundle", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION)
+					JPanel choices = vertical();
+					List<javax.swing.JCheckBox> selections = new ArrayList<>();
+					for (SetupLibrary.Entry entry : incoming.setups)
+					{
+						javax.swing.JCheckBox check = new javax.swing.JCheckBox(SetupCodec.name(entry.portable),
+								incoming.setups.size() == 1);
+						check.putClientProperty("html.disable", true);
+						selections.add(check);
+						choices.add(check);
+					}
+					JScrollPane list = scroll(choices);
+					list.setPreferredSize(new Dimension(285, Math.min(180, 32 * selections.size())));
+					if (!StudioComponents.confirm(this, list, "Choose shared setups", "Import selected")
+							|| disposed || !Objects.equals(owner, host.recoveryOwner()))
 						return;
-					commit(next -> LibraryTools.merge(next, incoming, gson));
+					Set<String> selectedIds = new HashSet<>();
+					for (int i = 0; i < selections.size(); i++)
+						if (selections.get(i).isSelected())
+							selectedIds.add(incoming.setups.get(i).id);
+					if (selectedIds.isEmpty())
+						return;
+					SetupLibrary selectedLibrary = SetupLibrary.read(
+							gson.toJson(LibraryTools.bundle(incoming, selectedIds, gson)), gson);
+					commit(next -> LibraryTools.merge(next, selectedLibrary, gson));
 					message("Shared setups added as independent copies.");
 					return;
 				}
 				SetupLibrary restored = SetupLibrary.read(text, gson);
+				if (storageError && restored.setups.isEmpty())
+					throw new IllegalArgumentException(
+							"This backup is empty. It was not restored over the library that could not be read.");
 				if (JOptionPane.showConfirmDialog(this,
 						"Replace this plugin's current library with " + restored.setups.size()
 								+ " saved setups? Export a backup first if needed.",
-						"Restore library backup", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION)
+						"Restore library backup", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION
+						|| disposed || !Objects.equals(owner, host.recoveryOwner()))
 					return;
-				host.save(scope, restored.serialize(gson));
-				reloadScope();
-				message("Library backup restored.");
+				restoreLibraryBackup(restored);
 				return;
 			}
-			List<JsonObject> imported = codec.importText(text);
+			List<String> importWarnings = new ArrayList<>();
+			List<JsonObject> imported = codec.importText(text, importWarnings);
 			boolean bankImport = !(text.startsWith("{") || text.startsWith("["))
 					|| parsed != null && parsed.isJsonObject() && parsed.getAsJsonObject().has("bankTag");
-			JTextArea review = info("Add " + imported.size() + " setup(s)? Existing saved setups are retained.\n"
+			JPanel confirmation = vertical();
+			JTextArea review = info("Choose which setups to import. "
 					+ ConversionReview.imported(imported.get(0), bankImport
 							? "Bank Tag"
 							: parsed != null && parsed.isJsonObject() && parsed.getAsJsonObject().has("loadoutStudio")
 									? "Loadout Studio"
-									: "Inventory Setup"),
-					9);
-			themeForm(review);
-			if (JOptionPane.showConfirmDialog(this, review, "Review import",
-					JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION)
+									: "Inventory Setup"), 5);
+			confirmation.add(review);
+			if (!importWarnings.isEmpty())
+			{
+				JTextArea warningText = info(importWarnings.size() + " import "
+						+ (importWarnings.size() == 1 ? "warning" : "warnings") + ":\n"
+						+ String.join("\n", importWarnings), 4);
+				JScrollPane warningScroll = new JScrollPane(warningText);
+				warningScroll.setPreferredSize(new Dimension(285, Math.min(120, 24 + 16 * importWarnings.size())));
+				confirmation.add(warningScroll);
+			}
+			JPanel setupChoices = vertical();
+			List<javax.swing.JCheckBox> checkboxes = new ArrayList<>();
+			for (JsonObject item : imported)
+			{
+				javax.swing.JCheckBox check = new javax.swing.JCheckBox(SetupCodec.name(item), imported.size() == 1);
+				check.putClientProperty("html.disable", true);
+				checkboxes.add(check);
+				setupChoices.add(check);
+			}
+			JScrollPane selection = scroll(setupChoices);
+			selection.setPreferredSize(new Dimension(285, Math.min(180, 32 * imported.size())));
+			confirmation.add(selection);
+			themeForm(confirmation);
+			if (!StudioComponents.confirm(this, confirmation, "Review import", "Import selected")
+					|| disposed || !Objects.equals(owner, host.recoveryOwner()))
 				return;
+			List<JsonObject> selected = new ArrayList<>();
+			for (int i = 0; i < imported.size(); i++)
+				if (checkboxes.get(i).isSelected())
+					selected.add(imported.get(i));
+			if (selected.isEmpty())
+			{
+				message("No setups selected.");
+				return;
+			}
 			commit(l ->
 			{
-				for (JsonObject p : imported)
+				LibraryTools.requireCapacity(l, selected.size(), 0);
+				for (JsonObject p : selected)
 				{
 					JsonObject copy = p.deepCopy();
 					SetupCodec.setup(copy).addProperty("name", l.uniqueName(SetupCodec.name(copy)));
-					l.setups.add(new SetupLibrary.Entry(copy));
+					l.setups.add(SetupLibrary.Entry.imported(copy));
 				}
 			});
-			message("Imported " + imported.size() + " setup(s). Open them from Library.");
+			message("Imported " + selected.size() + " setup(s). Open them from Library.");
 			renderLibrary();
 		});
+	}
+
+	void restoreLibraryBackup(SetupLibrary restored)
+	{
+		host.save(scope, restored.serialize(gson));
+		reloadScope();
+		host.requestGear();
+		host.observeBank(this::acceptObservedBank);
+		message("Library backup restored.");
 	}
 
 	String diagnosticReport()
@@ -4313,6 +5536,15 @@ public final class StudioPanel extends PluginPanel
 	{
 		attempt(() ->
 		{
+			if (storageError)
+			{
+				String stored = host.read(scope);
+				if (stored == null || stored.isEmpty())
+					throw new IllegalStateException("No stored library data is available to copy.");
+				getToolkit().getSystemClipboard().setContents(new StringSelection(stored), null);
+				message("The library could not be read, so its unchanged stored data was copied. Keep it as an emergency backup.");
+				return;
+			}
 			String text = library.serialize(gson);
 			getToolkit().getSystemClipboard().setContents(new StringSelection(text), null);
 			message("Complete library backup copied. Save this JSON to a file; restore with Import.");
@@ -4335,119 +5567,26 @@ public final class StudioPanel extends PluginPanel
 		query.getAccessibleContext().setAccessibleName("Search Wiki content");
 		DefaultListModel<String> matches = new DefaultListModel<>();
 		JList<String> pages = new JList<>(matches);
+		JScrollPane pageList = scroll(pages);
+		pageList.setPreferredSize(new Dimension(210, 96));
+		pageList.setMaximumSize(new Dimension(500, 110));
+		pageList.setVisible(false);
 		pages.setName("wikiSuggestions");
 		pages.putClientProperty("html.disable", true);
 		pages.setVisibleRowCount(4);
 		pages.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-		p.add(text("Find content"));
+		p.add(text("Search or paste a Wiki link"));
 		p.add(query);
 		JTextArea searchHint = new CompactStatusArea(
 				"Press Enter or Search Wiki to search. Typing uses cached suggestions.");
 		p.add(searchHint);
-		Runnable searchPages = () -> attempt(() ->
-		{
-			wikiSuggestTimer.stop();
-			String requested = query.getText().trim(), capturedScope = scope;
-			long revision = ++wikiSearchRevision;
-			if (disposed)
-				return;
-			if (requested.length() < 2 || requested.length() > 120)
-			{
-				searchHint.setText("Enter 2–120 characters to search.");
-				return;
-			}
-			searchHint.setText("Searching OSRS Wiki...");
-			host.searchWiki(requested, (titles, error) ->
-			{
-				if (disposed || revision != wikiSearchRevision || !Objects.equals(scope, capturedScope)
-						|| !query.getText().trim().equals(requested))
-					return;
-				matches.clear();
-				if (error != null)
-				{
-					searchHint.setText(error);
-					searchHint.setToolTipText(error);
-					message(error);
-				}
-				else
-				{
-					for (String name : WikiClient.activityTitles(titles))
-						matches.addElement(name);
-					searchHint.setText(matches.isEmpty()
-							? "No activity pages found. Try another name."
-							: "Select a page to load its setups.");
-				}
-			});
-		});
-		wikiSuggestTimer = new Timer(250, e ->
-		{
-			String term = query.getText().trim(), owner = recoveryOwner;
-			long revision = wikiSearchRevision;
-			host.localWikiSuggestions(term, titles ->
-			{
-				if (disposed || revision != wikiSearchRevision || !Objects.equals(owner, recoveryOwner))
-					return;
-				matches.clear();
-				for (String name : WikiClient.activityTitles(titles))
-					matches.addElement(name);
-				searchHint.setText(titles.isEmpty()
-						? "Press Enter or Search Wiki to load suggestions."
-						: "Cached suggestions · Search Wiki finds more.");
-			});
-		});
-		wikiSuggestTimer.setRepeats(false);
-		JButton find = button("Search Wiki", searchPages);
-		find.setToolTipText("Search OSRS Wiki once; repeated requests reuse cached results");
-		watch(query, () ->
-		{
-			wikiSearchRevision++;
-			wikiPageRevision++;
-			wikiSuggestTimer.stop();
-			if (wikiPageTimer != null)
-				wikiPageTimer.stop();
-			matches.clear();
-			wikiPresetRows.removeAll();
-			wikiPageStatus.setText("Choose a Wiki page to see its setups.");
-			int length = query.getText().trim().length();
-			if (length < 2 || length > 120)
-				searchHint.setText("Enter 2–120 characters to search.");
-			else
-			{
-				searchHint.setText("Checking cached suggestions…");
-				wikiSuggestTimer.restart();
-			}
-		});
-		tabs.addChangeListener(e ->
-		{
-			if (tabs.getSelectedIndex() != 2)
-			{
-				wikiSuggestTimer.stop();
-				if (wikiPageTimer != null)
-					wikiPageTimer.stop();
-				wikiSearchRevision++;
-				wikiPageRevision++;
-			}
-		});
-		query.addActionListener(e -> find.doClick());
-		p.add(find);
-		JScrollPane pageList = new JScrollPane(pages);
-		pageList.setPreferredSize(new Dimension(210, 96));
-		pageList.setMaximumSize(new Dimension(500, 110));
-		p.add(pageList);
-		wikiPageStatus.setName("wikiPageStatus");
-		wikiPageStatus.setEditable(false);
-		wikiPageStatus.setLineWrap(true);
-		wikiPageStatus.setWrapStyleWord(true);
-		wikiPresetRows.setName("wikiPresetChoices");
-		p.add(text("Available setups"));
-		p.add(wikiPageStatus);
-		p.add(wikiPresetRows);
 		final boolean[] refreshRequested = {false};
 		Runnable fetchPage = () ->
 		{
 			boolean force = refreshRequested[0];
 			refreshRequested[0] = false;
 			wikiPageTimer.stop();
+			supersedeWikiPage();
 			long revision = ++wikiPageRevision;
 			if (!force)
 			{
@@ -4471,7 +5610,7 @@ public final class StudioPanel extends PluginPanel
 			wikiPageStatus.setText("Loading setups from " + page + "...");
 			try
 			{
-				host.fetchWikiPage(requested, true, force, (loaded, error) ->
+				cancelWikiPage = host.openWikiPage(requested, true, force, (loaded, error) ->
 				{
 					if (disposed || revision != wikiPageRevision || !Objects.equals(scope, capturedScope)
 							|| !url.getText().trim().equals(requested))
@@ -4489,6 +5628,7 @@ public final class StudioPanel extends PluginPanel
 						url.setToolTipText(loaded.url());
 						generateWiki(loaded.text, loaded.title, loaded.url());
 						wikiPageStatus.setText(wikiPageStatus.getText() + "\n" + pageAge(loaded)
+								+ (loaded.warning.isEmpty() ? "" : "\n" + loaded.warning)
 								+ (host.wikiCacheWarning().isEmpty() ? "" : "\n" + host.wikiCacheWarning()));
 						wikiPageStatus.setToolTipText(wikiPageStatus.getText());
 					}
@@ -4505,12 +5645,128 @@ public final class StudioPanel extends PluginPanel
 				message(failureMessage(failure));
 			}
 		};
+		Runnable searchPages = () -> attempt(() ->
+		{
+			wikiSuggestTimer.stop();
+			String requested = query.getText().trim(), capturedScope = scope;
+			long revision = ++wikiSearchRevision;
+			if (disposed)
+				return;
+			if (isWikiLink(requested))
+			{
+				searchHint.setText("");
+				url.setText(requested.contains("://") ? requested : "https://" + requested);
+				fetchPage.run();
+				return;
+			}
+			if (requested.length() < 2 || requested.length() > 120)
+			{
+				searchHint.setText("Enter 2–120 characters to search.");
+				return;
+			}
+			searchHint.setText("Searching OSRS Wiki...");
+			host.searchWiki(requested, (titles, error) ->
+			{
+				if (disposed || revision != wikiSearchRevision || !Objects.equals(scope, capturedScope)
+						|| !query.getText().trim().equals(requested))
+					return;
+				matches.clear();
+				pageList.setVisible(false);
+				if (error != null)
+				{
+					searchHint.setText(error);
+					searchHint.setToolTipText(error);
+					message(error);
+				}
+				else
+				{
+					for (String name : WikiClient.activityTitles(titles))
+						matches.addElement(name);
+					pageList.setVisible(!matches.isEmpty());
+					searchHint.setText(matches.isEmpty()
+							? "No activity pages found. Try another name."
+							: "Select a page to load its setups.");
+				}
+			});
+		});
+		wikiSuggestTimer = new Timer(250, e ->
+		{
+			String term = query.getText().trim(), owner = recoveryOwner;
+			long revision = wikiSearchRevision;
+			host.localWikiSuggestions(term, titles ->
+			{
+				if (disposed || revision != wikiSearchRevision || !Objects.equals(owner, recoveryOwner))
+					return;
+				matches.clear();
+				pageList.setVisible(false);
+				for (String name : WikiClient.activityTitles(titles))
+					matches.addElement(name);
+				pageList.setVisible(!matches.isEmpty());
+				searchHint.setText(matches.isEmpty()
+						? "Press Enter or Search Wiki to load suggestions."
+						: "Cached suggestions · Search Wiki finds more.");
+			});
+		});
+		wikiSuggestTimer.setRepeats(false);
+		JButton find = button("Search Wiki", searchPages);
+		find.setToolTipText("Search OSRS Wiki once; repeated requests reuse cached results");
+		watch(query, () ->
+		{
+			wikiSearchRevision++;
+			wikiPageRevision++;
+			wikiSuggestTimer.stop();
+			if (wikiPageTimer != null)
+				wikiPageTimer.stop();
+			supersedeWikiPage();
+			matches.clear();
+			pageList.setVisible(false);
+			wikiPresetRows.removeAll();
+			wikiPageStatus.setText("Choose a Wiki page to see its setups.");
+			String input = query.getText().trim();
+			find.setText(isWikiLink(input) ? "Open Wiki page" : "Search Wiki");
+			int length = input.length();
+			if (isWikiLink(input))
+				searchHint.setText("Press Enter or Open Wiki page to load the article.");
+			else if (length < 2 || length > 120)
+				searchHint.setText("Enter 2–120 characters to search.");
+			else
+			{
+				searchHint.setText("Checking cached suggestions…");
+				wikiSuggestTimer.restart();
+			}
+		});
+		tabs.addChangeListener(e ->
+		{
+			if (tabs.getSelectedIndex() != 2)
+			{
+				wikiSuggestTimer.stop();
+				if (wikiPageTimer != null)
+					wikiPageTimer.stop();
+				wikiSearchRevision++;
+				wikiPageRevision++;
+			}
+		});
+		query.addActionListener(e -> find.doClick());
+		p.add(find);
+		p.add(new CompactStatusArea(
+				"Search text, page titles and your IP address go to OSRS Wiki. No gear, saved setups or account credentials are uploaded."));
+
+		p.add(pageList);
+		wikiPageStatus.setName("wikiPageStatus");
+		wikiPageStatus.setEditable(false);
+		wikiPageStatus.setLineWrap(true);
+		wikiPageStatus.setWrapStyleWord(true);
+		wikiPresetRows.setName("wikiPresetChoices");
+		p.add(text("Available setups"));
+		p.add(wikiPageStatus);
+		p.add(wikiPresetRows);
 		wikiPageTimer = new Timer(300, e -> fetchPage.run());
 		wikiPageTimer.setRepeats(false);
 		watch(url, () ->
 		{
 			wikiPageRevision++;
 			wikiPageTimer.stop();
+			supersedeWikiPage();
 			wikiPresetRows.removeAll();
 			wikiPresetRows.revalidate();
 			wikiPresetRows.repaint();
@@ -4539,7 +5795,12 @@ public final class StudioPanel extends PluginPanel
 			if (!e.getValueIsAdjusting())
 				selectPage.run();
 		});
-		url.addActionListener(e -> fetchPage.run());
+		pages.registerKeyboardAction(e ->
+		{
+			if (pages.getSelectedValue() != null && wikiPageTimer.isRunning())
+				fetchPage.run();
+		}, javax.swing.KeyStroke.getKeyStroke("ENTER"), JComponent.WHEN_FOCUSED);
+
 		p.add(row(button("Refresh Wiki", () ->
 		{
 			if (JOptionPane.showConfirmDialog(this,
@@ -4552,23 +5813,36 @@ public final class StudioPanel extends PluginPanel
 		})));
 		JPanel advanced = vertical();
 		advanced.setVisible(false);
-		p.add(disclosure("URL / pasted wikitext", advanced));
-		advanced.add(text("Wiki article URL"));
-		advanced.add(url);
+		p.add(disclosure("Paste wikitext", advanced));
 		advanced.add(text("Page name (pasted text)"));
 		advanced.add(title);
 		advanced.add(text("Wikitext (optional)"));
 		advanced.add(new JScrollPane(raw));
 		advanced.add(button("Generate from pasted text", () -> attempt(() ->
 		{
+			wikiSearchRevision++;
+			wikiSuggestTimer.stop();
 			wikiPageRevision++;
 			wikiPageTimer.stop();
+			url.setText("");
 			generateWiki(raw.getText(), title.getText().trim(), "Pasted wikitext");
 		})));
-		p.add(disclosure("Wiki information", info(
-				"Search text, page titles and your IP address go to OSRS Wiki. No gear, saved setups or account credentials are uploaded. Ranked recommendation tables still require manual choices.",
-				6)));
+
 		return p;
+	}
+
+	private void supersedeWikiPage()
+	{
+		Runnable cancel = cancelWikiPage;
+		cancelWikiPage = () ->
+		{
+		};
+		cancel.run();
+	}
+
+	private static boolean isWikiLink(String input)
+	{
+		return input.contains("://") || input.startsWith("oldschool.runescape.wiki/");
 	}
 
 	private void generateWiki(String text, String title, String source)
@@ -4596,12 +5870,13 @@ public final class StudioPanel extends PluginPanel
 
 	void openWikiPreset(JsonObject original)
 	{
-		long choice = ++wikiChoiceRevision, page = wikiPageRevision;
+		long choice = ++wikiChoiceRevision, page = wikiPageRevision, revision = draftRevision;
 		String token = session;
 		message("Loading game items for this Wiki setup...");
 		host.whenItemsReady(error ->
 		{
-			if (disposed || choice != wikiChoiceRevision || page != wikiPageRevision || !token.equals(session))
+			if (disposed || choice != wikiChoiceRevision || page != wikiPageRevision || revision != draftRevision
+					|| !token.equals(session))
 				return;
 			if (error != null)
 			{
@@ -4610,22 +5885,38 @@ public final class StudioPanel extends PluginPanel
 			}
 			JsonObject preset = original.deepCopy(), setup = SetupCodec.setup(preset);
 			int unresolved = 0;
-			for (String key : new String[]{"eq", "inv", "rp", "qv"})
-				for (JsonElement entry : setup.getAsJsonArray(key))
-					if (entry != null && !entry.isJsonNull())
+			ItemInfo weapon = null;
+			for (String key : new String[]{"eq", "inv", "rp", "qv", "bp"})
+			{
+				if (!setup.has(key) || !setup.get(key).isJsonArray())
+					continue;
+				JsonArray slots = setup.getAsJsonArray(key);
+				for (int i = 0; i < slots.size(); i++)
+				{
+					JsonElement entry = slots.get(i);
+					if (entry == null || entry.isJsonNull())
+						continue;
+					JsonObject item = entry.getAsJsonObject();
+					String label = WikiParser.defaultName(item);
+					ItemInfo exact = host.defaultItem(label);
+					if (exact != null)
 					{
-						JsonObject item = entry.getAsJsonObject();
-						String label = WikiParser.defaultName(item);
-						ItemInfo exact = host.defaultItem(label);
-						if (exact != null)
-						{
-							item.addProperty("id", exact.id);
-							item.addProperty("label", exact.name);
-							itemCache.put(exact.id, exact);
-						}
-						else
-							unresolved++;
+						item.addProperty("id", exact.id);
+						item.addProperty("label", exact.name);
+						itemCache.put(exact.id, exact);
+						WikiParser.resolvedQuantity(item, exact.stackable);
+						if (key.equals("eq") && i == net.runelite.api.EquipmentInventorySlot.WEAPON.getSlotIdx())
+							weapon = exact;
 					}
+					else
+					{
+						WikiParser.resolvedQuantity(item, false);
+						unresolved++;
+					}
+				}
+			}
+			if (weapon != null && weapon.twoHanded)
+				WikiParser.clearShield(setup, weapon.name);
 			preset = LoadoutDefaults.created(preset, host.settings());
 			String previousSession = session;
 			newDraft(preset, true);

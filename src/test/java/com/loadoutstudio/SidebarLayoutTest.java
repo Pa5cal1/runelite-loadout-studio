@@ -62,6 +62,7 @@ public class SidebarLayoutTest
 				longTitle.section = section.id;
 				library.setups.add(longTitle);
 				int[] supportClicks = {0};
+				int[] issueClicks = {0};
 				PanelTest.FakeHost host = new PanelTest.FakeHost()
 				{
 					@Override
@@ -74,6 +75,12 @@ public class SidebarLayoutTest
 					public void openSupportPage()
 					{
 						supportClicks[0]++;
+					}
+
+					@Override
+					public void openIssuePage()
+					{
+						issueClicks[0]++;
 					}
 
 					@Override
@@ -106,12 +113,21 @@ public class SidebarLayoutTest
 						coffee.getAccessibleContext().getAccessibleDescription());
 				coffee.doClick();
 				assertEquals(1, supportClicks[0]);
+				JButton github = (JButton) find(panel, "studioGitHub");
+				assertNotNull(github.getIcon());
+				assertFalse(github.isContentAreaFilled());
+				assertFalse(github.isOpaque());
+				assertTrue(github.isFocusable());
+				assertEquals(0, issueClicks[0]);
+				github.doClick();
+				assertEquals(1, issueClicks[0]);
 				assertFalse(((JButton) find(panel, "Copy code")).isEnabled());
 				panel.newDraft(SetupCodec.blank("Vorkath"));
+				((JButton) find(panel, "setupExport")).doClick();
 				assertTrue(((JButton) find(panel, "Copy code")).isEnabled());
 				layout(panel);
 				layout(panel);
-				String[] routes = {"Library", "Builder", "Wiki", "Export"};
+				String[] routes = {"Library", "Builder", "Wiki", "DPS"};
 				Rectangle[] bounds = new Rectangle[4];
 				for (int i = 0; i < 4; i++)
 				{
@@ -128,8 +144,9 @@ public class SidebarLayoutTest
 					{
 						((JTextField) find(panel, "wikiSearch")).setText("Vorkath");
 						((JButton) find(panel, "Search Wiki")).doClick();
-						((JList<?>) find(panel, "wikiSuggestions")).setSelectedIndex(0);
-						((JTextField) find(panel, "wikiPageUrl")).postActionEvent();
+						JTextField query = (JTextField) find(panel, "wikiSearch");
+						query.setText(WikiClient.articleUrl("Vorkath"));
+						query.postActionEvent();
 					}
 					layout(panel);
 					layout(panel);

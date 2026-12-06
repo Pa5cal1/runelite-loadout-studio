@@ -131,10 +131,10 @@ public class PluginPreferencesTest
 			SetupCodec.setup(actual).getAsJsonArray("eq").set(13, SetupCodec.item(100, 50));
 			panel.open(new SetupLibrary.Entry(source));
 			panel.acceptLiveGear(actual);
-			assertEquals("1 gear difference(s)", ((JLabel) OwnedGearPanelTest.find(panel, "gearReadiness")).getText());
+			assertEquals("Worn gear: 1 difference", ((JLabel) OwnedGearPanelTest.find(panel, "gearReadiness")).getText());
 			host.settings.ignore = true;
 			panel.preferencesChanged();
-			assertEquals("Gear matches setup", ((JLabel) OwnedGearPanelTest.find(panel, "gearReadiness")).getText());
+			assertEquals("Worn gear: matches setup", ((JLabel) OwnedGearPanelTest.find(panel, "gearReadiness")).getText());
 			panel.dispose();
 		});
 		JsonObject source = SetupCodec.blank("Runes"), actual = SetupCodec.blank("Actual");

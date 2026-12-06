@@ -34,15 +34,103 @@ public class PersistentWikiTest
 	}
 	static WikiClient.Page page(WikiClient client, boolean refresh) throws Exception
 	{
+		return fetch(client, false, refresh).get(4, TimeUnit.SECONDS);
+	}
+
+	private static CompletableFuture<WikiClient.Page> fetch(WikiClient client, boolean preferStrategies, boolean refresh)
+	{
 		CompletableFuture<WikiClient.Page> future = new CompletableFuture<>();
-		client.fetchPage(URL, false, refresh, (v, e) ->
+		client.fetchPage(URL, preferStrategies, refresh, (v, e) ->
 		{
 			if (e != null)
 				future.completeExceptionally(new RuntimeException(e));
 			else
 				future.complete(v);
 		});
-		return future.get(4, TimeUnit.SECONDS);
+		return future;
+	}
+
+	@Test
+	public void refreshDoesNotJoinAnOutstandingOrdinaryRequest() throws Exception
+	{
+		CompletableFuture<String> firstHeader = new CompletableFuture<>();
+		CompletableFuture<Void> release = new CompletableFuture<>(), queued = new CompletableFuture<>();
+		AtomicInteger requests = new AtomicInteger();
+		OkHttpClient http = new OkHttpClient.Builder().addInterceptor(chain ->
+		{
+			int number = requests.incrementAndGet();
+			if (number == 1)
+			{
+				firstHeader.complete(chain.request().header("Cache-Control"));
+				try
+				{
+					release.get(3, TimeUnit.SECONDS);
+				}
+				catch (Exception error)
+				{
+					throw new java.io.IOException(error);
+				}
+			}
+			else
+			{
+				assertEquals("no-cache", chain.request().header("Cache-Control"));
+				assertEquals("0", chain.request().url().queryParameter("maxage"));
+				assertEquals("0", chain.request().url().queryParameter("smaxage"));
+			}
+			String source = number == 1 ? BODY : BODY.replace("Anglerfish", "Shark");
+			return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+					.body(ResponseBody.create(MediaType.parse("application/json"), source)).build();
+		}).build();
+		WikiClient wiki = new WikiClient(http, RuneLiteAPI.GSON, 0);
+		try
+		{
+			CompletableFuture<WikiClient.Page> ordinary = fetch(wiki, false, false);
+			assertEquals("max-age=3600", firstHeader.get(2, TimeUnit.SECONDS));
+			CompletableFuture<WikiClient.Page> refresh = fetch(wiki, false, true);
+			wiki.suggestLocal("Vorkath", choices -> queued.complete(null));
+			queued.get(2, TimeUnit.SECONDS);
+			release.complete(null);
+			assertTrue(ordinary.get(4, TimeUnit.SECONDS).text.contains("Anglerfish"));
+			assertTrue(refresh.get(4, TimeUnit.SECONDS).text.contains("Shark"));
+			assertEquals(2, requests.get());
+		}
+		finally
+		{
+			release.complete(null);
+			wiki.close();
+			http.dispatcher().executorService().shutdownNow();
+			http.connectionPool().evictAll();
+		}
+	}
+
+	@Test
+	public void usableMainPageSurvivesUnavailableStrategies() throws Exception
+	{
+		AtomicInteger requests = new AtomicInteger();
+		OkHttpClient http = new OkHttpClient.Builder().addInterceptor(chain ->
+		{
+			requests.incrementAndGet();
+			boolean strategies = chain.request().url().queryParameter("titles").endsWith("/Strategies");
+			return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+					.code(strategies ? 500 : 200).message(strategies ? "Unavailable" : "OK")
+					.body(ResponseBody.create(MediaType.parse("application/json"), strategies ? "{}" : BODY)).build();
+		}).build();
+		WikiClient wiki = new WikiClient(http, RuneLiteAPI.GSON, 0);
+		try
+		{
+			page(wiki, false);
+			WikiClient.Page fallback = fetch(wiki, true, false).get(4, TimeUnit.SECONDS);
+			assertEquals("Vorkath", fallback.title);
+			assertTrue(fallback.cached);
+			assertTrue(fallback.warning.contains("Strategies unavailable"));
+			assertEquals(2, requests.get());
+		}
+		finally
+		{
+			wiki.close();
+			http.dispatcher().executorService().shutdownNow();
+			http.connectionPool().evictAll();
+		}
 	}
 
 	@Test

@@ -90,14 +90,20 @@ final class StudioTheme
 				}
 				else if (kind == 1)
 				{
-					for (int row = 0; row < 2; row++)
-						for (int col = 0; col < 2; col++)
-							g.drawRect(2 + col * 7, 2 + row * 7, 5, 5);
+					g.drawPolygon(new int[]{5, 9, 14, 10}, new int[]{4, 0, 5, 9}, 4);
+					g.drawPolygon(new int[]{7, 9, 4, 1}, new int[]{6, 8, 15, 12}, 4);
 				}
 				else if (kind == 2)
 				{
 					g.drawOval(1, 1, 14, 14);
 					g.drawPolygon(new int[]{5, 11, 9}, new int[]{11, 5, 10}, 3);
+				}
+				else if (kind == 4)
+				{
+					g.drawPolygon(new int[]{5, 11, 14, 13, 7}, new int[]{9, 3, 2, 5, 11}, 5);
+					g.drawLine(4, 8, 8, 12);
+					g.drawLine(6, 10, 2, 14);
+					g.drawLine(1, 13, 3, 15);
 				}
 				else
 				{

@@ -6,17 +6,25 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import net.runelite.api.EquipmentInventorySlot;
+import net.runelite.api.gameval.ItemID;
 
 /** Portable data only. Never reads or modifies another plugin's configuration. */
 public final class SetupCodec
 {
+	static final List<String> SPELLBOOKS = List.of("Standard", "Ancient", "Lunar", "Arceuus", "None");
 	public static final int MAX_TEXT = 2_000_000;
+	static final String BANK_TAG_TOO_LARGE = "Too many Bank Tag items.";
+	static final int MAX_NOTES = 10_000;
+	static final int MAX_EXTRA_ITEMS = 256;
 	private final Gson gson;
 
 	public SetupCodec(Gson gson)
@@ -42,6 +50,7 @@ public final class SetupCodec
 		s.add("qv", empty(1));
 		s.add("afi", new JsonObject());
 		s.addProperty("hc", "#FFFF0000");
+		s.addProperty("hd", true);
 		s.addProperty("fb", true);
 		s.addProperty("sb", 4);
 		s.addProperty("notes", "");
@@ -149,46 +158,240 @@ public final class SetupCodec
 
 	public List<JsonObject> importText(String text)
 	{
+		return importText(text, new ArrayList<>());
+	}
+
+	public List<JsonObject> importText(String text, List<String> warnings)
+	{
 		if (text == null || text.length() > MAX_TEXT || text.trim().isEmpty())
 			throw new IllegalArgumentException("Paste setup JSON or Bank Tag text.");
 		String trimmed = SetupExportText.unpack(text);
 		List<JsonObject> result = new ArrayList<>();
 		if (trimmed.startsWith("{") || trimmed.startsWith("["))
 		{
-			JsonElement input = parse(trimmed);
+			JsonElement input;
+			try
+			{
+				input = parse(trimmed);
+			}
+			catch (com.google.gson.JsonParseException ex)
+			{
+				throw new IllegalArgumentException("Invalid JSON. Copy the complete export and try again.");
+			}
 			if (input.isJsonObject() && input.getAsJsonObject().has("bankTag"))
-				return importText(input.getAsJsonObject().get("bankTag").getAsString());
+			{
+				JsonElement bankTag = input.getAsJsonObject().get("bankTag");
+				if (!bankTag.isJsonPrimitive() || !bankTag.getAsJsonPrimitive().isString())
+					throw new IllegalArgumentException("Invalid Bank Tag text in this JSON.");
+				return importText(bankTag.getAsString());
+			}
 			Iterable<JsonElement> entries = input.isJsonArray() ? input.getAsJsonArray() : Arrays.asList(input);
 			for (JsonElement entry : entries)
 			{
 				if (result.size() >= 100)
 					throw new IllegalArgumentException("Import at most 100 setups at once.");
+				if (!entry.isJsonObject())
+					throw new IllegalArgumentException("Unsupported JSON: expected a setup or a list of setups.");
 				JsonObject p = entry.getAsJsonObject().deepCopy();
 				if (p.has("loadoutStudio") && integer(p.get("loadoutStudio")) != 1)
 					throw new IllegalArgumentException("Unsupported Loadout Studio setup version.");
-				validate(p, true);
-				JsonObject s = setup(p);
-				if (!s.has("rp") || s.get("rp").isJsonNull())
-					s.add("rp", empty(4));
-				if (!s.has("qv") || s.get("qv").isJsonNull())
-					s.add("qv", empty(1));
-				if (!s.has("afi") || s.get("afi").isJsonNull())
-					s.add("afi", new JsonObject());
-				if (!s.has("notes"))
-					s.addProperty("notes", "");
-				if (!s.has("sb"))
-					s.addProperty("sb", 0);
+				boolean external = !p.has("loadoutStudio");
+				if (external && p.has("setup") && p.get("setup").isJsonObject())
+				{
+					removeSoulWarsTeamIcon(setup(p));
+					fitInventorySetupLimits(p, warnings);
+				}
+				if (external)
+					validate(p, true, true);
+				else
+					validateNative(p);
+				normalizeOptionalContainers(p);
+				defaultHighlight(p, !external);
+				JsonObject setup = setup(p);
+				if (!setup.has("notes"))
+					setup.addProperty("notes", "");
+				if (!setup.has("sb"))
+					setup.addProperty("sb", 0);
 				result.add(p);
 			}
 		}
 		else
-			result.add(importBank(trimmed));
+		{
+			try
+			{
+				result.add(importBank(trimmed));
+			}
+			catch (IndexOutOfBoundsException | NumberFormatException ex)
+			{
+				throw new IllegalArgumentException("Invalid Bank Tag text. Copy the complete Bank Tag export and try again.");
+			}
+		}
 		if (result.isEmpty())
 			throw new IllegalArgumentException("No setups found.");
 		return result;
 	}
 
+	/**
+	 * Older builds stored Bolt Pouch arrays with up to 28 slots. Keep such stored setups readable: the four
+	 * supported slots stay, extra bolts move to Additional filtered items while there is room.
+	 */
+	static boolean trimStoredBoltPouch(JsonObject p)
+	{
+		if (p == null || !p.has("setup") || !p.get("setup").isJsonObject())
+			return false;
+		JsonObject s = p.getAsJsonObject("setup");
+		JsonElement pouch = s.get("bp");
+		if (pouch == null || !pouch.isJsonArray() || pouch.getAsJsonArray().size() <= 4)
+			return false;
+		JsonArray slots = pouch.getAsJsonArray();
+		if (!s.has("afi") || !s.get("afi").isJsonObject())
+			s.add("afi", new JsonObject());
+		JsonObject extra = s.getAsJsonObject("afi");
+		JsonArray kept = new JsonArray();
+		for (int i = 0; i < slots.size(); i++)
+		{
+			JsonElement item = slots.get(i);
+			if (i < 4)
+			{
+				kept.add(item);
+				continue;
+			}
+			if (item == null || !item.isJsonObject() || !item.getAsJsonObject().has("id"))
+				continue;
+			int id = integer(item.getAsJsonObject().get("id"));
+			if (id <= 0)
+				continue;
+			String key = String.valueOf(id);
+			if (extra.has(key) && extra.get(key).isJsonObject())
+			{
+				JsonObject existing = extra.getAsJsonObject(key);
+				long total = (long) quantity(existing) + quantity(item);
+				if (quantity(existing) > 0 && quantity(item) > 0)
+					existing.addProperty("q", (int) Math.min(Integer.MAX_VALUE, total));
+			}
+			else if (extra.size() < 256)
+				extra.add(key, item.deepCopy());
+		}
+		s.add("bp", kept);
+		return true;
+	}
+
+	static void fitInventorySetupLimits(JsonObject p, List<String> warnings)
+	{
+		if (p == null || !p.has("setup") || !p.get("setup").isJsonObject())
+			return;
+		JsonObject s = setup(p);
+		JsonElement label = s.get("name");
+		String name = label != null && label.isJsonPrimitive() ? label.getAsString().replaceAll("\\p{Cntrl}", " ") : "";
+		String prefix = "Inventory Setups " + name.substring(0, Math.min(50, name.length())) + ": ";
+		JsonElement notes = s.get("notes");
+		if (notes != null && notes.isJsonPrimitive() && notes.getAsJsonPrimitive().isString()
+				&& notes.getAsString().length() > MAX_NOTES)
+		{
+			String text = notes.getAsString();
+			int end = Character.isHighSurrogate(text.charAt(MAX_NOTES - 1)) ? MAX_NOTES - 1 : MAX_NOTES;
+			s.addProperty("notes", text.substring(0, end));
+			warnings.add(prefix + "Notes were shortened to 10,000 characters.");
+		}
+		JsonElement extra = s.get("afi");
+		if (extra != null && extra.isJsonObject() && extra.getAsJsonObject().size() > MAX_EXTRA_ITEMS)
+		{
+			JsonObject kept = new JsonObject();
+			int dropped = 0;
+			for (Map.Entry<String, JsonElement> entry : extra.getAsJsonObject().entrySet())
+				if (kept.size() < MAX_EXTRA_ITEMS)
+					kept.add(entry.getKey(), entry.getValue());
+				else
+					dropped++;
+			s.add("afi", kept);
+			warnings.add(prefix + dropped + " Additional filtered items beyond " + MAX_EXTRA_ITEMS
+					+ " were not copied.");
+		}
+	}
+
+	static void exportFavorite(JsonObject p, boolean favorite)
+	{
+		if (favorite)
+			setup(p).addProperty("fv", true);
+		else
+			setup(p).remove("fv");
+	}
+
+	static void defaultHighlight(JsonObject p, boolean enabled)
+	{
+		JsonObject s = setup(p);
+		if (!s.has("hd"))
+			s.addProperty("hd", enabled);
+	}
+
+	static void normalizeOptionalContainers(JsonObject p)
+	{
+		JsonObject s = setup(p);
+		if (!s.has("rp") || s.get("rp").isJsonNull())
+			s.add("rp", empty(4));
+		if (!s.has("qv") || s.get("qv").isJsonNull())
+			s.add("qv", empty(1));
+		if (s.has("bp") && s.get("bp").isJsonNull())
+			s.remove("bp");
+		if (!s.has("afi") || s.get("afi").isJsonNull())
+			s.add("afi", new JsonObject());
+	}
+
+	static void removeSoulWarsTeamIcon(JsonObject setup)
+	{
+		JsonElement equipment = setup.get("eq");
+		int jawSlot = EquipmentInventorySlot.JAW.getSlotIdx();
+		if (equipment == null || !equipment.isJsonArray() || equipment.getAsJsonArray().size() <= jawSlot)
+			return;
+		JsonArray slots = equipment.getAsJsonArray();
+		JsonElement item = slots.get(jawSlot);
+		if (!item.isJsonObject())
+			return;
+		JsonElement itemId = item.getAsJsonObject().get("id");
+		if (itemId == null || !itemId.isJsonPrimitive() || !itemId.getAsJsonPrimitive().isNumber())
+			return;
+		String id = itemId.getAsString();
+		if (id.equals(Integer.toString(ItemID.SOUL_WARS_PLAYERICON_BLUE))
+				|| id.equals(Integer.toString(ItemID.SOUL_WARS_ICON_BLUE_NONE))
+				|| id.equals(Integer.toString(ItemID.SOUL_WARS_PLAYERICON_RED))
+				|| id.equals(Integer.toString(ItemID.SOUL_WARS_ICON_RED_NONE)))
+			slots.set(jawSlot, JsonNull.INSTANCE);
+	}
+
+	static java.util.Set<Integer> normalizeWornLayout(JsonArray layout, Collection<Integer> itemIds)
+	{
+		java.util.Set<Integer> replaced = new java.util.LinkedHashSet<>();
+		for (int worn : itemIds)
+		{
+			int bank = EquipmentVariants.wornBase(worn);
+			if (bank == worn || itemIds.contains(bank) || layout.contains(new JsonPrimitive(worn)))
+				continue;
+			for (int i = 0; i < layout.size(); i++)
+				if (layout.get(i).getAsInt() == bank)
+				{
+					layout.set(i, new JsonPrimitive(worn));
+					replaced.add(worn);
+				}
+		}
+		return replaced;
+	}
+
 	public static void validate(JsonObject p, boolean complete)
+	{
+		validate(p, complete, false);
+	}
+
+	static void validate(JsonObject p, boolean complete, boolean completeImportedLayout)
+	{
+		validate(p, complete, complete, completeImportedLayout);
+	}
+
+	static void validateNative(JsonObject p)
+	{
+		validate(p, false, true, false);
+	}
+
+	private static void validate(JsonObject p, boolean resolved, boolean complete, boolean completeImportedLayout)
 	{
 		if (p == null || !p.has("setup") || !p.get("setup").isJsonObject())
 			throw new IllegalArgumentException("Missing setup object.");
@@ -201,14 +404,14 @@ public final class SetupCodec
 		if (name.trim().isEmpty() || name.length() > 50)
 			throw new IllegalArgumentException("Setup name must contain 1–50 characters.");
 		if (s.has("notes") && !s.get("notes").isJsonNull() && (!s.get("notes").isJsonPrimitive()
-				|| !s.get("notes").getAsJsonPrimitive().isString() || s.get("notes").getAsString().length() > 10_000))
+				|| !s.get("notes").getAsJsonPrimitive().isString() || s.get("notes").getAsString().length() > MAX_NOTES))
 			throw new IllegalArgumentException("Notes must be text with at most 10,000 characters.");
 		Map<String, Integer> limits = new LinkedHashMap<>();
 		limits.put("inv", 28);
 		limits.put("eq", 14);
 		limits.put("rp", 4);
 		limits.put("qv", 1);
-		limits.put("bp", 28);
+		limits.put("bp", 4);
 		List<Integer> ids = new ArrayList<>();
 		for (Map.Entry<String, Integer> limit : limits.entrySet())
 		{
@@ -224,8 +427,13 @@ public final class SetupCodec
 			if (!value.isJsonArray() || value.getAsJsonArray().size() > limit.getValue()
 					|| ((k.equals("inv") || k.equals("eq")) && value.getAsJsonArray().size() != limit.getValue()))
 				throw new IllegalArgumentException("Invalid " + k + " slot count.");
-			for (JsonElement item : value.getAsJsonArray())
-				validateItem(item, k.equals("rp"), complete, ids);
+			JsonArray slots = value.getAsJsonArray();
+			for (int i = 0; i < slots.size(); i++)
+			{
+				JsonElement item = slots.get(i);
+				checkExportQuantity(item, complete, k, i);
+				validateItem(item, k.equals("rp"), resolved, ids);
+			}
 		}
 		for (int unused : new int[]{6, 8, 11})
 			if (!s.getAsJsonArray("eq").get(unused).isJsonNull())
@@ -233,10 +441,14 @@ public final class SetupCodec
 		JsonElement extra = s.get("afi");
 		if (extra != null && !extra.isJsonNull())
 		{
-			if (!extra.isJsonObject() || extra.getAsJsonObject().size() > 256)
+			if (!extra.isJsonObject() || extra.getAsJsonObject().size() > MAX_EXTRA_ITEMS)
 				throw new IllegalArgumentException("Invalid Additional filtered items.");
+			int index = 0;
 			for (Map.Entry<String, JsonElement> entry : extra.getAsJsonObject().entrySet())
-				validateItem(entry.getValue(), false, complete, ids);
+			{
+				checkExportQuantity(entry.getValue(), complete, "afi", index++);
+				validateItem(entry.getValue(), false, resolved, ids);
+			}
 		}
 		if (s.has("sb") && (integer(s.get("sb")) < 0 || integer(s.get("sb")) > 4))
 			throw new IllegalArgumentException("Invalid Spellbook.");
@@ -245,16 +457,27 @@ public final class SetupCodec
 			throw new IllegalArgumentException("Invalid attack option.");
 		if (!p.has("layout") || !p.get("layout").isJsonArray() || p.getAsJsonArray("layout").size() > 8192)
 			throw new IllegalArgumentException("Missing or excessive Bank layout.");
-		List<Integer> layout = new ArrayList<>();
-		for (JsonElement position : p.getAsJsonArray("layout"))
+		java.util.Set<Integer> layoutIds = new java.util.HashSet<>();
+		JsonArray layout = p.getAsJsonArray("layout");
+		for (JsonElement position : layout)
 		{
 			int id = integer(position);
 			if (id == 0 || id < -1)
 				throw new IllegalArgumentException("Invalid Bank layout item ID.");
-			layout.add(id);
+			layoutIds.add(id);
 		}
-		if (complete && !layout.containsAll(ids))
-			throw new IllegalArgumentException("The Bank layout is missing setup items.");
+		if (complete && !layoutIds.containsAll(ids))
+		{
+			if (!completeImportedLayout)
+				throw new IllegalArgumentException("The Bank layout is missing setup items.");
+			// External layouts may use different item IDs than the saved equipment.
+			java.util.Set<Integer> missing = new java.util.LinkedHashSet<>(ids);
+			missing.removeAll(layoutIds);
+			missing.removeAll(normalizeWornLayout(layout, ids));
+			if (layout.size() + missing.size() > 8192)
+				throw new IllegalArgumentException("Missing or excessive Bank layout.");
+			missing.forEach(layout::add);
+		}
 	}
 
 	static void validateBoolean(JsonObject object, String key, boolean required)
@@ -266,7 +489,7 @@ public final class SetupCodec
 			throw new IllegalArgumentException("Invalid " + key + ": expected true or false.");
 	}
 
-	private static int integer(JsonElement e)
+	static int integer(JsonElement e)
 	{
 		try
 		{
@@ -280,7 +503,48 @@ public final class SetupCodec
 		}
 	}
 
-	private static void validateItem(JsonElement e, boolean rune, boolean complete, List<Integer> ids)
+	private static String containerName(String key)
+	{
+		switch (key)
+		{
+			case "inv": return "Inventory";
+			case "eq": return "Equipment";
+			case "rp": return "Rune Pouch";
+			case "qv": return "Quiver";
+			case "bp": return "Bolt Pouch";
+			case "afi": return "Additional filtered items";
+			default: return key;
+		}
+	}
+
+	private static void checkExportQuantity(JsonElement slot, boolean complete, String container, int index)
+	{
+		if (!complete || slot == null || !slot.isJsonObject())
+			return;
+		JsonObject item = slot.getAsJsonObject();
+		if (!item.has("q") || !item.get("q").isJsonNull())
+			return;
+		JsonElement label = item.get("label");
+		String name = label != null && label.isJsonPrimitive() && label.getAsJsonPrimitive().isString()
+				? " (" + label.getAsString() + ")" : "";
+		String location = containerName(container) + " slot " + (index + 1);
+		throw new MissingQuantity(container, index, "Enter the quantity for " + location + name + ".");
+	}
+
+	static final class MissingQuantity extends IllegalArgumentException
+	{
+		final String container;
+		final int index;
+
+		MissingQuantity(String container, int index, String message)
+		{
+			super(message);
+			this.container = container;
+			this.index = index;
+		}
+	}
+
+	private static void validateItem(JsonElement e, boolean rune, boolean resolved, List<Integer> ids)
 	{
 		if (e == null || e.isJsonNull())
 			return;
@@ -288,26 +552,19 @@ public final class SetupCodec
 			throw new IllegalArgumentException("Invalid item.");
 		JsonObject item = e.getAsJsonObject();
 		validateBoolean(item, "f", false);
+		SlotPreferences.validate(item);
 		int id = integer(item.get("id"));
-		if (id < 0 || (complete && id == 0))
+		if (id < 0 || (resolved && id == 0))
 			throw new IllegalArgumentException("Resolve every Item ID before exporting.");
 		if (id > 0)
 			ids.add(id);
-		if (item.has("q"))
+		if (item.has("q") && !item.get("q").isJsonNull())
 		{
-			if (item.get("q").isJsonNull())
-			{
-				if (complete)
-					throw new IllegalArgumentException("Enter missing item quantities.");
-			}
-			else
-			{
-				int q = integer(item.get("q"));
-				if (q < 0)
-					throw new IllegalArgumentException(rune
-							? "Rune pouch stacks must contain 0–16000 runes (0 ignores quantity)."
-							: "Invalid item quantity.");
-			}
+			int q = integer(item.get("q"));
+			if (q < 0)
+				throw new IllegalArgumentException(rune
+						? "Rune pouch stacks must contain 0–16000 runes (0 ignores quantity)."
+						: "Invalid item quantity.");
 		}
 		if (item.has("label") && (item.get("label").isJsonNull() || !item.get("label").isJsonPrimitive()
 				|| !item.get("label").getAsJsonPrimitive().isString()
@@ -334,6 +591,10 @@ public final class SetupCodec
 		validate(portable, true);
 		JsonObject copy = portable.deepCopy(), s = setup(copy);
 		copy.remove("loadoutStudio");
+		JsonArray cells = copy.getAsJsonArray("layout");
+		for (int i = 0; i < cells.size(); i++)
+			if (integer(cells.get(i)) > 0)
+				cells.set(i, new JsonPrimitive(EquipmentVariants.wornBase(integer(cells.get(i)))));
 		for (String key : Arrays.asList("inv", "eq", "rp", "qv", "bp"))
 			if (s.has(key) && s.get(key).isJsonArray())
 			{
@@ -370,7 +631,7 @@ public final class SetupCodec
 
 	public String studio(JsonObject portable, boolean pretty, boolean compressed)
 	{
-		validate(portable, true);
+		validateNative(portable);
 		JsonObject copy = portable.deepCopy();
 		copy.addProperty("loadoutStudio", 1);
 		String json = (pretty && !compressed ? gson.newBuilder().setPrettyPrinting().create() : gson).toJson(copy);
@@ -383,6 +644,9 @@ public final class SetupCodec
 		{
 			e.getAsJsonObject().remove("label");
 			e.getAsJsonObject().remove("choices");
+			e.getAsJsonObject().remove(SlotPreferences.REQUIRED);
+			e.getAsJsonObject().remove(SlotPreferences.PIN);
+			e.getAsJsonObject().remove(SlotPreferences.EXCLUDE);
 			if (quantity(e) == 1)
 				e.getAsJsonObject().remove("q");
 		}
@@ -390,37 +654,7 @@ public final class SetupCodec
 
 	public static void rebuildLayout(JsonObject p)
 	{
-		JsonObject s = setup(p);
-		int[] layout = new int[56];
-		Arrays.fill(layout, -1);
-		int[] eq = {1, 8, 9, 16, 17, 18, -1, 25, -1, 32, 33, -1, 34, 10};
-		for (int i = 0; i < 14; i++)
-			if (eq[i] >= 0)
-				layout[eq[i]] = Math.max(-1, id(s.getAsJsonArray("eq").get(i)));
-		for (int i = 0; i < 28; i++)
-			layout[(i / 4) * 8 + 4 + i % 4] = Math.max(-1, id(s.getAsJsonArray("inv").get(i)));
-		if (s.has("rp") && s.get("rp").isJsonArray())
-			for (int i = 0; i < Math.min(4, s.getAsJsonArray("rp").size()); i++)
-				layout[40 + i] = Math.max(-1, id(s.getAsJsonArray("rp").get(i)));
-		if (s.has("qv") && s.get("qv").isJsonArray() && s.getAsJsonArray("qv").size() > 0)
-			layout[2] = Math.max(-1, id(s.getAsJsonArray("qv").get(0)));
-		JsonArray result = new JsonArray();
-		for (int i : layout)
-			result.add(i == 0 ? -1 : i);
-		for (String key : Arrays.asList("afi", "bp"))
-		{
-			JsonElement extra = s.get(key);
-			if (extra == null || extra.isJsonNull())
-				continue;
-			Iterable<JsonElement> values = extra.isJsonArray()
-					? extra.getAsJsonArray()
-					: extra.getAsJsonObject().entrySet().stream().map(Map.Entry::getValue)
-							.collect(java.util.stream.Collectors.toList());
-			for (JsonElement item : values)
-				if (id(item) > 0)
-					result.add(id(item));
-		}
-		p.add("layout", result);
+		p.add("layout", BankLayouts.generate(p, BankLayouts.Mode.PRESET, false));
 	}
 
 	public String bank(JsonObject p, boolean legacy)
@@ -497,6 +731,49 @@ public final class SetupCodec
 		return out.toString();
 	}
 
+	String mobileBank(JsonObject portable, java.util.function.IntUnaryOperator canonical)
+	{
+		JsonArray layout = portable.getAsJsonArray("layout");
+		if (layout == null || layout.size() > 8192)
+			throw new IllegalArgumentException("Invalid Bank layout.");
+		Map<Integer, Integer> positions = new LinkedHashMap<>();
+		java.util.Set<Integer> placed = new java.util.HashSet<>();
+		int nextPosition = 0;
+		for (int position = 0; position < layout.size(); position++)
+		{
+			int id = integer(layout.get(position));
+			if (id == -1)
+				continue;
+			int bankId = mobileBankItemId(id, canonical);
+			positions.put(position, bankId);
+			placed.add(bankId);
+			nextPosition = position + 1;
+		}
+		for (JsonElement item : BankLayouts.items(portable))
+		{
+			int bankId = mobileBankItemId(id(item), canonical);
+			if (placed.add(bankId))
+				positions.put(nextPosition++, bankId);
+		}
+		if (positions.isEmpty())
+			throw new IllegalArgumentException("Add an item first.");
+		// Official Bank Tag v1: item count followed by (item ID, column, row) triples.
+		StringBuilder code = new StringBuilder("1,").append(positions.size());
+		positions.forEach((position, id) ->
+				code.append(',').append(id).append(',').append(position % 8).append(',').append(position / 8));
+		return code.toString();
+	}
+
+	private static int mobileBankItemId(int id, java.util.function.IntUnaryOperator canonical)
+	{
+		if (id < 1)
+			throw new IllegalArgumentException("Resolve every Item ID before Bank Tag export.");
+		int bankId = canonical.applyAsInt(id);
+		if (bankId < 1)
+			throw new IllegalArgumentException("Invalid canonical Bank item.");
+		return bankId;
+	}
+
 	private static void addTag(Map<Integer, Boolean> tags, JsonElement e)
 	{
 		if (e == null || e.isJsonNull())
@@ -513,7 +790,7 @@ public final class SetupCodec
 	private JsonObject importBank(String text)
 	{
 		List<String> fields = csv(text);
-		boolean legacy = text.startsWith("banktaglayoutsplugin:");
+		boolean legacy = fields.get(0).startsWith("banktaglayoutsplugin:");
 		int i = 0;
 		String name;
 		int icon;
@@ -572,10 +849,26 @@ public final class SetupCodec
 			while (layout.size() <= pair[0])
 				layout.add(-1);
 			layout.set(pair[0], gson.toJsonTree(pair[1]));
-			tags.putIfAbsent(pair[1], false);
 		}
+		Map<Integer, Boolean> planned = new LinkedHashMap<>();
+		for (Map.Entry<Integer, Boolean> tag : tags.entrySet())
+		{
+			boolean placed = false;
+			if (tag.getValue())
+				for (int[] pair : pairs)
+					if (net.runelite.client.game.ItemVariationMapping.map(pair[1]) == tag.getKey())
+					{
+						planned.put(pair[1], true);
+						placed = true;
+					}
+			if (!placed)
+				planned.merge(tag.getKey(), tag.getValue(), (a, b) -> a || b);
+		}
+		for (int[] pair : pairs)
+			planned.putIfAbsent(pair[1], false);
+		tags = planned;
 		if (tags.size() > 284)
-			throw new IllegalArgumentException("Too many Bank Tag items.");
+			throw new IllegalArgumentException(BANK_TAG_TOO_LARGE);
 		int slot = 0;
 		for (Map.Entry<Integer, Boolean> entry : tags.entrySet())
 		{
@@ -616,27 +909,38 @@ public final class SetupCodec
 	{
 		List<String> fields = new ArrayList<>();
 		StringBuilder field = new StringBuilder();
-		boolean quoted = false;
+		boolean quoted = false, start = true;
 		for (int i = 0; i < text.length(); i++)
 		{
 			char c = text.charAt(i);
-			if (c == '"')
+			if (quoted)
 			{
-				if (quoted && i + 1 < text.length() && text.charAt(i + 1) == '"')
+				if (c != '"')
+					field.append(c);
+				else if (i + 1 < text.length() && text.charAt(i + 1) == '"')
 				{
 					field.append('"');
 					i++;
 				}
 				else
-					quoted = !quoted;
+					quoted = false;
 			}
-			else if (c == ',' && !quoted)
+			else if (c == '"' && start)
+			{
+				quoted = true;
+				start = false;
+			}
+			else if (c == ',')
 			{
 				fields.add(field.toString());
 				field.setLength(0);
+				start = true;
 			}
 			else
+			{
 				field.append(c);
+				start = false;
+			}
 		}
 		if (quoted)
 			throw new IllegalArgumentException("Unclosed CSV quote.");

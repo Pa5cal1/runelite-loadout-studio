@@ -39,6 +39,8 @@ final class DraftRecovery
 			throw new IllegalArgumentException("Unsupported draft recovery.");
 		for (String flag : new String[]{"favorite", "bottom", "ignoreAmmo"})
 			SetupCodec.validateBoolean(value, flag, true);
+		if (value.has("portable") && value.get("portable").isJsonObject())
+			SetupCodec.trimStoredBoltPouch(value.getAsJsonObject("portable"));
 		JsonObject copy = value.getAsJsonObject("portable").deepCopy();
 		JsonObject setup = SetupCodec.setup(copy);
 		// A transient empty/long name may occur while typing. Validate the remainder without changing the snapshot.
@@ -48,6 +50,8 @@ final class DraftRecovery
 		if (name.length() > 1000)
 			throw new IllegalArgumentException("Invalid recovery name.");
 		BankLayouts.Mode.valueOf(value.get("layout").getAsString());
+		SetupCodec.normalizeOptionalContainers(value.getAsJsonObject("portable"));
+		SetupCodec.defaultHighlight(value.getAsJsonObject("portable"), true);
 		return value;
 	}
 
