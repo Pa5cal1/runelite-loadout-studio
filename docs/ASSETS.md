@@ -43,3 +43,7 @@ Potion-storage enumeration and native operation routing follow RuneLite PotionSt
 ## DPS NPC statistics
 
 `src/main/resources/com/loadoutstudio/dps-npcs.tsv` holds combat statistics for every attackable NPC version from the [OSRS Wiki](https://oldschool.runescape.wiki) infobox_monster data (OSRS Wiki contributors, CC BY-NC-SA 3.0). The data file is distributed under that licence, separately from the BSD-2-Clause plugin code; `dps-npcs-SOURCE.txt` next to it lists the source and the changes made. It is generated offline with `scripts/generate-dps-npcs.py` and bundled in the JAR, so the DPS calculator makes no runtime Wiki request for NPC statistics. Game statistics are owned by Jagex.
+
+## Bundled automatic item preferences
+
+`automatic-item-exclusions.txt` and `nonstandard-default-items.txt` contain the same preference sets formerly written as Java constants in AutomaticItemExclusions. The IDs were resolved with RuneLite API 1.13.9 and checked against the previous compiled sets for every 16-bit item ID. They retain the existing Inventory Setups BSD-2 attribution above. These packaged data files are read locally; no download or runtime code loading is involved.
